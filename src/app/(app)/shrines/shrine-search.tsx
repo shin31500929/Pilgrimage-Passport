@@ -2,6 +2,7 @@ import Link from "next/link";
 import { EmptyState, buttonClass, inputClass } from "@/components/ui";
 import type { ShrineKind } from "@/lib/database.types";
 import { PREFECTURES, SHRINE_KIND_LABELS, formatDate } from "@/lib/format";
+import { searchTerms } from "@/lib/search";
 import { requireUser } from "@/lib/supabase/server";
 
 const SEARCH_LIMIT = 50;
@@ -15,11 +16,6 @@ type Row = {
   visitCount: number;
   lastVisitedOn: string | null;
 };
-
-/** PostgREST の or() フィルタと LIKE で特別な意味を持つ文字を取り除く */
-function sanitizeQuery(q: string) {
-  return q.replace(/[%_\\,()."*]/g, " ").trim();
-}
 
 function toRows(
   shrines: {
@@ -37,7 +33,7 @@ function toRows(
   });
 }
 
-/** 名前で寺社を探す。q がなければ自分が記録した寺社を表示する */
+/** 名前や地名で寺社を探す。q がなければ自分が記録した寺社を表示する */
 export async function ShrineSearch({
   q,
   prefecture,
@@ -52,22 +48,24 @@ export async function ShrineSearch({
   action: string;
 }) {
   const { supabase, user } = await requireUser();
-  const query = sanitizeQuery(q);
+  const query = q.trim();
+  const terms = searchTerms(query);
   const pref = (PREFECTURES as readonly string[]).includes(prefecture) ? prefecture : "";
   let rows: Row[];
   let heading: string;
 
-  if (query) {
-    let builder = supabase
-      .from("shrines")
-      .select("id, name, kind, prefecture, address, visits(visited_on)")
-      .or(`name.ilike.%${query}%,name_kana.ilike.%${query}%`)
-      .order("name")
-      .limit(SEARCH_LIMIT);
-    if (pref) builder = builder.eq("prefecture", pref);
-    const { data, error } = await builder;
+  if (terms.length > 0) {
+    const { data, error } = await supabase.rpc("search_shrines", {
+      terms,
+      pref: pref || null,
+      max_rows: SEARCH_LIMIT,
+    });
     if (error) throw new Error("寺社を検索できませんでした。");
-    rows = toRows(data);
+    rows = data.map((s) => ({
+      ...s,
+      visitCount: s.visit_count,
+      lastVisitedOn: s.last_visited_on,
+    }));
     heading =
       rows.length >= SEARCH_LIMIT
         ? `「${query}」の検索結果（先頭 ${SEARCH_LIMIT} 件。都道府県で絞り込めます）`
@@ -106,14 +104,15 @@ export async function ShrineSearch({
     <div className="space-y-6">
       <form action={action} className="flex flex-wrap gap-2 rounded-lg bg-white p-4 shadow-sm">
         <label htmlFor="shrine-q" className="sr-only">
-          寺社名
+          寺社名・地名
         </label>
         <input
           id="shrine-q"
           name="q"
           type="search"
+          maxLength={100}
           defaultValue={q}
-          placeholder="寺社名（ふりがな可）で探す"
+          placeholder="寺社名・ふりがな・地名（例：伏見 稲荷）"
           className={`${inputClass} min-w-48 flex-1`}
         />
         <label htmlFor="shrine-pref" className="sr-only">
@@ -136,8 +135,8 @@ export async function ShrineSearch({
         <h2 className="font-bold text-stone-900">{heading}</h2>
         {rows.length === 0 ? (
           <EmptyState>
-            {query ? (
-              <p>見つかりませんでした。名前の一部だけで探すと見つかることがあります。</p>
+            {terms.length > 0 ? (
+              <p>見つかりませんでした。名前や地名の一部だけで探すと見つかることがあります。</p>
             ) : (
               <p>
                 まだ記録した寺社がありません。

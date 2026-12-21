@@ -7,6 +7,22 @@ export type ShrineSource = "user" | "dataset";
 /** exact=正確な位置, block=番地（街区）, town=町丁目・大字, city=市区町村 */
 export type LocationPrecision = "exact" | "block" | "town" | "city";
 
+/** 地図に表示する寺社。total は条件に合う全件数（shrines は上限までの件数） */
+export type MapShrines = {
+  total: number;
+  shrines: {
+    id: string;
+    name: string;
+    kind: ShrineKind;
+    latitude: number;
+    longitude: number;
+    location_precision: LocationPrecision | null;
+    visited: boolean;
+    has_goshuin: boolean;
+    from_osm: boolean;
+  }[];
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -31,6 +47,8 @@ export type Database = {
           wikidata: string | null;
           corporate_number: string | null;
           osm_ref: string | null;
+          /** 検索用に名称・ふりがな・所在地をまとめた文字列（自動生成） */
+          search_text: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -165,27 +183,31 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
-      shrines_in_bounds: {
+      search_shrines: {
+        Args: { terms: string[]; pref?: string | null; max_rows?: number };
+        Returns: {
+          id: string;
+          name: string;
+          kind: ShrineKind;
+          prefecture: string | null;
+          address: string | null;
+          visit_count: number;
+          last_visited_on: string | null;
+        }[];
+      };
+      map_shrines: {
         Args: {
           south: number;
           west: number;
           north: number;
           east: number;
           kinds?: ShrineKind[] | null;
-          only_mine?: boolean;
+          pref?: string | null;
+          /** null=すべて, true=参拝済み・御朱印あり, false=未参拝 */
+          recorded?: boolean | null;
           max_rows?: number;
         };
-        Returns: {
-          id: string;
-          name: string;
-          kind: ShrineKind;
-          latitude: number;
-          longitude: number;
-          location_precision: LocationPrecision | null;
-          visited: boolean;
-          has_goshuin: boolean;
-          from_osm: boolean;
-        }[];
+        Returns: MapShrines;
       };
     };
     Enums: {
