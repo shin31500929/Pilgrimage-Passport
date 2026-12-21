@@ -9,6 +9,9 @@ import { existsSync, writeFileSync } from "node:fs";
 import { PREF_CODES, dataPath, sleep } from "./lib.mjs";
 
 const ENDPOINT = process.env.OVERPASS_URL ?? "https://overpass-api.de/api/interpreter";
+// Overpass API は User-Agent のない取得を 406 で断るので、アプリ名を名乗る
+const USER_AGENT =
+  "PilgrimagePassport-shrine-data/1.0 (+https://github.com/shin31500929/Pilgrimage-Passport)";
 
 function query(pref) {
   return `[out:json][timeout:600];
@@ -25,7 +28,11 @@ for (const pref of PREF_CODES) {
     try {
       const res = await fetch(ENDPOINT, {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+          "user-agent": USER_AGENT,
+        },
         body: new URLSearchParams({ data: query(pref) }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
