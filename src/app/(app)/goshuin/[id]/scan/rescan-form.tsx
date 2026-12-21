@@ -7,14 +7,18 @@ import { type FormState, initialFormState } from "@/lib/form-state";
 import { type ScanSettings, type ScanSource, appendScan, loadScanSource } from "@/lib/scan-image";
 import { ScanEditor } from "../../scan-editor";
 
-/** 登録済みの写真を切り抜いて置き換える */
+/** 登録済みの写真を切り抜く、または切り抜きをやり直す */
 export function RescanForm({
   action,
   imageUrl,
+  cropped,
   cancelHref,
 }: {
   action: (prev: FormState, formData: FormData) => Promise<FormState>;
+  /** 切り抜く前の写真 */
   imageUrl: string | null;
+  /** すでに切り抜いた画像を表示しているか */
+  cropped: boolean;
   cancelHref: string;
 }) {
   const [state, formAction, isPending] = useActionState(action, initialFormState);
@@ -54,7 +58,7 @@ export function RescanForm({
     setError(null);
     setPreparing(true);
     try {
-      await appendScan(formData, source, settings);
+      await appendScan(formData, source, settings, { originalSaved: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "画像を変換できませんでした。");
       return;
@@ -64,7 +68,8 @@ export function RescanForm({
     startTransition(() => formAction(formData));
   }
 
-  const unchanged = settings?.mode === "none";
+  // まだ切り抜いていない写真を「写真のまま」にしても何も変わらない
+  const unchanged = settings?.mode === "none" && !cropped;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -74,8 +79,8 @@ export function RescanForm({
       ) : (
         !error && <p className="py-16 text-center text-sm text-stone-500">写真を読み込み中…</p>
       )}
-      <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        保存すると今の写真は仕上がりの画像に置き換わり、元に戻せません。
+      <p className="text-xs text-stone-500">
+        元の写真は残ります。「写真のまま」を選んで保存すると、いつでも元に戻せます。
       </p>
       <div className="flex justify-end gap-2">
         <Link href={cancelHref} className={buttonClass("secondary")}>
@@ -86,7 +91,7 @@ export function RescanForm({
           disabled={!source || unchanged || preparing || isPending}
           className={buttonClass("primary")}
         >
-          {preparing ? "画像を作成中…" : isPending ? "保存中…" : "この画像に置き換える"}
+          {preparing ? "画像を作成中…" : isPending ? "保存中…" : "保存する"}
         </button>
       </div>
     </form>

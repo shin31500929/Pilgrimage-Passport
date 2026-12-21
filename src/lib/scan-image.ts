@@ -1,6 +1,12 @@
 /** ブラウザ内で、御朱印の写真を切り出してスキャン風の画像にする（写真は外部に送らない） */
-import { IMAGE_MAX_EDGE, THUMBNAIL_MAX_EDGE, UPLOAD_TARGET_BYTES } from "@/lib/image-limits";
-import { type ResizedImage, decode, draw, resize } from "@/lib/resize-image";
+import {
+  IMAGE_MAX_EDGE,
+  ORIGINAL_MAX_EDGE,
+  THUMBNAIL_MAX_EDGE,
+  THUMBNAIL_TARGET_BYTES,
+  UPLOAD_TARGET_BYTES,
+} from "@/lib/image-limits";
+import { decode, draw, resize } from "@/lib/resize-image";
 import {
   type Pixels,
   type Quad,
@@ -41,16 +47,22 @@ export async function loadScanSource(file: Blob): Promise<ScanSource> {
     const small = draw(full, SMALL_MAX_EDGE);
     const tiny = draw(small, DETECT_MAX_EDGE);
     const found = detectPaper(pixels(tiny));
+    const centerX = found ? found.reduce((s, p) => s + p.x, 0) / 4 : 0;
+    const centerY = found ? found.reduce((s, p) => s + p.y, 0) / 4 : 0;
     const inset = 0.06;
     return {
       full,
       small,
       detected: found !== null,
       initialCorners: found
-        ? (found.map((p) => ({
-            x: (p.x + 0.5) / tiny.width,
-            y: (p.y + 0.5) / tiny.height,
-          })) as Quad)
+        ? (found.map((p) => {
+            // 縁に背景が細く残らないよう、ごくわずかに内側へ寄せる
+            const inward = 0.005;
+            return {
+              x: ((p.x + 0.5) * (1 - inward) + centerX * inward) / tiny.width,
+              y: ((p.y + 0.5) * (1 - inward) + centerY * inward) / tiny.height,
+            };
+          }) as Quad)
         : [
             { x: inset, y: inset },
             { x: 1 - inset, y: inset },
@@ -89,17 +101,28 @@ export function renderScanPreview(source: ScanSource, settings: ScanSettings) {
   return render(source.small, settings, 700);
 }
 
-/** 保存用の画像と一覧用のサムネイルをフォームに入れる */
+/**
+ * 保存する画像をフォームに入れる。
+ * 切り抜いたときは仕上がりと元の写真、「写真のまま」なら写真だけを保存する。
+ * originalSaved は、元の写真がすでに保存されていて送らなくてよいとき true。
+ */
 export async function appendScan(
   formData: FormData,
   source: ScanSource,
   settings: ScanSettings,
+  { originalSaved = false } = {},
 ): Promise<void> {
-  const canvas = render(source.full, settings, IMAGE_MAX_EDGE);
-  const image: ResizedImage = await resize(canvas, IMAGE_MAX_EDGE, UPLOAD_TARGET_BYTES);
-  const thumbnail = await resize(canvas, THUMBNAIL_MAX_EDGE, UPLOAD_TARGET_BYTES);
-  formData.set("image", image.blob, "image.jpg");
-  formData.set("thumbnail", thumbnail.blob, "thumbnail.jpg");
+  const cropped = settings.mode !== "none";
+  const maxEdge = cropped ? IMAGE_MAX_EDGE : ORIGINAL_MAX_EDGE;
+  const canvas = render(source.full, settings, maxEdge);
+  const image = await resize(canvas, maxEdge, UPLOAD_TARGET_BYTES);
+  const thumbnail = await resize(canvas, THUMBNAIL_MAX_EDGE, THUMBNAIL_TARGET_BYTES);
+  formData.set("thumbnail", thumbnail.blob, "thumbnail");
   formData.set("image_width", String(image.width));
   formData.set("image_height", String(image.height));
+  if (cropped || !originalSaved) formData.set("image", image.blob, "image");
+  if (cropped && !originalSaved) {
+    const original = await resize(source.full, ORIGINAL_MAX_EDGE, UPLOAD_TARGET_BYTES);
+    formData.set("original", original.blob, "original");
+  }
 }

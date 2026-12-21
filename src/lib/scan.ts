@@ -49,133 +49,6 @@ function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Arr
   return pass(pass(src, w, h, 1, w), h, w, w, 1);
 }
 
-/** 大津の方法によるしきい値 */
-function otsu(values: Float32Array): number {
-  const hist = new Float64Array(256);
-  for (const v of values) hist[clamp(Math.round(v), 0, 255)]++;
-  let total = 0;
-  for (let i = 0; i < 256; i++) total += i * hist[i];
-  let count = 0;
-  let sum = 0;
-  let best = 0;
-  let threshold = 128;
-  for (let i = 0; i < 255; i++) {
-    count += hist[i];
-    sum += i * hist[i];
-    const rest = values.length - count;
-    if (count === 0 || rest === 0) continue;
-    const variance = count * rest * (sum / count - (total - sum) / rest) ** 2;
-    if (variance > best) {
-      best = variance;
-      threshold = i + 0.5;
-    }
-  }
-  return threshold;
-}
-
-/** 膨張（grow=true）または収縮 */
-function morph(mask: Uint8Array, w: number, h: number, r: number, grow: boolean): Uint8Array {
-  const blurred = boxBlur(Float32Array.from(mask), w, h, r);
-  const one = 0.5 / (2 * r + 1) ** 2;
-  return Uint8Array.from(blurred, (v) => ((grow ? v > one : v > 1 - one) ? 1 : 0));
-}
-
-/** 一番大きいひとつながりの領域の、各行の左右の端の点と面積 */
-function largestRegion(mask: Uint8Array, w: number, h: number) {
-  const label = new Int32Array(mask.length);
-  const stack: number[] = [];
-  let bestLabel = 0;
-  let bestSize = 0;
-  let next = 0;
-  for (let start = 0; start < mask.length; start++) {
-    if (!mask[start] || label[start]) continue;
-    label[start] = ++next;
-    stack.push(start);
-    let size = 0;
-    while (stack.length > 0) {
-      const i = stack.pop()!;
-      size++;
-      const x = i % w;
-      const visit = (j: number) => {
-        if (mask[j] && !label[j]) {
-          label[j] = next;
-          stack.push(j);
-        }
-      };
-      if (x > 0) visit(i - 1);
-      if (x < w - 1) visit(i + 1);
-      if (i >= w) visit(i - w);
-      if (i < w * (h - 1)) visit(i + w);
-    }
-    if (size > bestSize) {
-      bestSize = size;
-      bestLabel = next;
-    }
-  }
-  const edge: Point[] = [];
-  let area = 0; // 墨や朱印で抜けた内側の穴も、行ごとの左右の端で埋めて数える
-  for (let y = 0; y < h && bestSize > 0; y++) {
-    let left = -1;
-    let right = -1;
-    for (let x = 0; x < w; x++) {
-      if (label[y * w + x] !== bestLabel) continue;
-      if (left < 0) left = x;
-      right = x;
-    }
-    if (left < 0) continue;
-    edge.push({ x: left, y }, { x: right, y });
-    area += right - left + 1;
-  }
-  return { edge, area };
-}
-
-function convexHull(points: Point[]): Point[] {
-  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const half = (list: Point[]) => {
-    const out: Point[] = [];
-    for (const p of list) {
-      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
-      out.push(p);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(sorted), ...half(sorted.reverse())];
-}
-
-/** 凸包の点から、面積が最大になる4点を選ぶ */
-function largestQuad(hull: Point[]): Point[] | null {
-  const points = [...hull];
-  // 形にほとんど影響しない点から間引く
-  while (points.length > 24) {
-    let min = Infinity;
-    let index = 0;
-    points.forEach((p, i) => {
-      const n = points.length;
-      const area = Math.abs(cross(points[(i + n - 1) % n], p, points[(i + 1) % n]));
-      if (area < min) {
-        min = area;
-        index = i;
-      }
-    });
-    points.splice(index, 1);
-  }
-  const n = points.length;
-  let best = 0;
-  let result: Point[] | null = null;
-  for (let a = 0; a < n - 3; a++)
-    for (let b = a + 1; b < n - 2; b++)
-      for (let c = b + 1; c < n - 1; c++)
-        for (let d = c + 1; d < n; d++) {
-          const area = polygonArea([points[a], points[b], points[c], points[d]]);
-          if (area > best) {
-            best = area;
-            result = [points[a], points[b], points[c], points[d]];
-          }
-        }
-  return result;
-}
-
 /** 時計回りに並べ、左上から始める */
 function orderCorners(points: Point[]): Quad {
   const cx = points.reduce((s, p) => s + p.x, 0) / 4;
@@ -227,90 +100,205 @@ function intersect(a: Line, b: Line): Point | null {
   return { x: a.p.x + a.d.x * t, y: a.p.y + a.d.y * t };
 }
 
+/** 境目とみなす色の差（明るさの対数での差。影の中でも日なたでも同じ基準になる） */
+const EDGE = 0.045;
+const HOUGH_ANGLES = 180;
+const MAX_LINES = 28;
+
+/** 写真の中のまっすぐな境目を、強い順に取り出す（ハフ変換） */
+function findLines(channels: Float32Array[], w: number, h: number): Line[] {
+  const diagonal = Math.ceil(Math.hypot(w, h));
+  const rhoCount = diagonal * 2 + 1;
+  const votes = new Float32Array(HOUGH_ANGLES * rhoCount);
+  const cos = Array.from({ length: HOUGH_ANGLES }, (_, i) => Math.cos((i * Math.PI) / HOUGH_ANGLES));
+  const sin = Array.from({ length: HOUGH_ANGLES }, (_, i) => Math.sin((i * Math.PI) / HOUGH_ANGLES));
+  for (let y = 2; y < h - 2; y++)
+    for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x;
+      let gx = 0;
+      let gy = 0;
+      let strength = 0;
+      for (const ch of channels) {
+        const dx = ch[i + 2] - ch[i - 2];
+        const dy = ch[i + 2 * w] - ch[i - 2 * w];
+        const m = Math.hypot(dx, dy);
+        if (m > strength) {
+          strength = m;
+          gx = dx;
+          gy = dy;
+        }
+      }
+      if (strength < EDGE) continue;
+      // 境目の向きに近い直線にだけ投票する。強い境目（墨）だけが目立たないよう重みに上限を付ける
+      const weight = Math.min(strength, EDGE * 3);
+      const angle = Math.round((Math.atan2(gy, gx) / Math.PI) * HOUGH_ANGLES);
+      for (let d = -4; d <= 4; d++) {
+        const a = (angle + d + HOUGH_ANGLES * 2) % HOUGH_ANGLES;
+        votes[a * rhoCount + Math.round(x * cos[a] + y * sin[a]) + diagonal] += weight;
+      }
+    }
+
+  const lines: Line[] = [];
+  while (lines.length < MAX_LINES) {
+    let peak = 0;
+    for (let i = 1; i < votes.length; i++) if (votes[i] > votes[peak]) peak = i;
+    if (votes[peak] < Math.min(w, h) * 0.15 * EDGE) break;
+    const a = Math.floor(peak / rhoCount);
+    const rho = (peak % rhoCount) - diagonal;
+    lines.push({ p: { x: rho * cos[a], y: rho * sin[a] }, d: { x: -sin[a], y: cos[a] } });
+    // 同じ境目を二重に拾わないよう、近くの票を消す
+    for (let da = -5; da <= 5; da++) {
+      const wrapped = a + da < 0 || a + da >= HOUGH_ANGLES;
+      const angle = (a + da + HOUGH_ANGLES) % HOUGH_ANGLES;
+      const center = (wrapped ? -rho : rho) + diagonal;
+      const from = Math.max(0, center - 5);
+      const to = Math.min(rhoCount - 1, center + 5);
+      votes.fill(0, angle * rhoCount + from, angle * rhoCount + to + 1);
+    }
+  }
+  return lines;
+}
+
 /**
  * 写真から紙の四隅を探す。見つからなければ null。
+ * まっすぐな境目4本の組み合わせのうち、内側と外側の色の差が辺全体で続くものを紙とみなす。
  * 写真は長辺400px程度に縮小して渡す（座標は渡した画像のピクセル単位）。
  */
 export function detectPaper({ data, width: w, height: h }: Pixels): Quad | null {
-  const n = w * h;
-  const raw = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
-  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) raw[c][i] = data[i * 4 + c];
-  const rgb = raw.map((ch) => boxBlur(ch, w, h, 1));
-  const [r, g, b] = rgb;
+  const channels = [0, 1, 2].map((c) =>
+    boxBlur(
+      Float32Array.from({ length: w * h }, (_, i) => Math.log(data[i * 4 + c] + 12)),
+      w,
+      h,
+      1,
+    ),
+  );
 
-  const luminance = new Float32Array(n);
-  const whiteness = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    luminance[i] = 0.299 * r[i] + 0.587 * g[i] + 0.114 * b[i];
-    whiteness[i] = Math.min(r[i], g[i], b[i]);
-  }
-
-  const medianColor = (indexes: number[]) =>
-    rgb.map((ch) => {
-      const values = indexes.map((i) => ch[i]).sort((x, y) => x - y);
-      return values[values.length >> 1] ?? 0;
-    });
-  const colorDistance = (color: number[]) =>
-    Float32Array.from({ length: n }, (_, i) =>
-      Math.min(255, Math.hypot(r[i] - color[0], g[i] - color[1], b[i] - color[2])),
-    );
-  const above = (values: Float32Array, t: number) => Uint8Array.from(values, (v) => (v > t ? 1 : 0));
-  const below = (values: Float32Array, t: number) => Uint8Array.from(values, (v) => (v < t ? 1 : 0));
-
-  const border: number[] = [];
-  const center: number[] = [];
-  const margin = Math.max(2, Math.round(Math.min(w, h) * 0.02));
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      if (x < margin || y < margin || x >= w - margin || y >= h - margin) border.push(y * w + x);
-      if (x > w * 0.25 && x < w * 0.75 && y > h * 0.25 && y < h * 0.75) center.push(y * w + x);
-    }
-  // 墨を避けて、中央付近の明るい側の色を紙の色とみなす
-  center.sort((i, j) => luminance[i] - luminance[j]);
-  const fromPaper = colorDistance(medianColor(center.slice(center.length >> 1)));
-  const fromBackground = colorDistance(medianColor(border));
-
-  // 明るさ・白さ・背景との色の差・紙の色との近さの、どれかで分かれることを期待して全部試す
-  const masks = [
-    above(luminance, otsu(luminance)),
-    above(whiteness, otsu(whiteness)),
-    above(fromBackground, otsu(fromBackground)),
-    above(fromBackground, 28),
-    below(fromPaper, 25),
-    below(fromPaper, 45),
-    below(fromPaper, 70),
-  ];
-
-  /** 点 p の法線方向の色の変化の大きさ */
-  const edgeStrength = (x: number, y: number, nx: number, ny: number) => {
-    const at = (s: number) =>
-      clamp(Math.round(y + ny * s), 0, h - 1) * w + clamp(Math.round(x + nx * s), 0, w - 1);
-    const i = at(2);
-    const j = at(-2);
-    return Math.hypot(r[i] - r[j], g[i] - g[j], b[i] - b[j]);
+  /** 点の両側の色の差。写真の端に近くて比べられなければ null */
+  const sideDifference = (x: number, y: number, nx: number, ny: number) => {
+    const ax = Math.round(x + nx * 2.5);
+    const ay = Math.round(y + ny * 2.5);
+    const bx = Math.round(x - nx * 2.5);
+    const by = Math.round(y - ny * 2.5);
+    if (Math.min(ax, ay, bx, by) < 0 || Math.max(ax, bx) >= w || Math.max(ay, by) >= h) return null;
+    return channels.map((ch) => ch[ay * w + ax] - ch[by * w + bx]);
   };
 
+  /**
+   * 辺に沿って、同じ向きの色の差が続いている割合。
+   * 格子柄や木目のように差の向きがばらばらな線は低くなる。from・to は辺の長さに対する割合
+   */
+  const support = (p: Point, q: Point, from: number, to: number, samples: number) => {
+    const len = distance(p, q) || 1;
+    const nx = -(q.y - p.y) / len;
+    const ny = (q.x - p.x) / len;
+    const differences: number[][] = [];
+    const mean = [0, 0, 0];
+    let outside = 0;
+    for (let k = 0; k < samples; k++) {
+      const t = from + ((to - from) * (k + 0.5)) / samples;
+      const d = sideDifference(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, nx, ny);
+      if (!d) {
+        outside++;
+        continue;
+      }
+      differences.push(d);
+      d.forEach((v, c) => (mean[c] += v));
+    }
+    const norm = Math.hypot(...mean) || 1;
+    const hits = differences.filter(
+      (d) => (d[0] * mean[0] + d[1] * mean[1] + d[2] * mean[2]) / norm > EDGE,
+    ).length;
+    // 写真の端で切れている辺は確かめられないので半分とする
+    return (hits + outside * 0.5) / samples;
+  };
+
+  const evaluate = (quad: Quad, samples: number) => {
+    const area = polygonArea(quad) / (w * h);
+    if (area < 0.12 || area > 0.97) return 0;
+    let total = 0;
+    let weakest = 1;
+    let beyond = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = quad[i];
+      const q = quad[(i + 1) % 4];
+      const s = support(p, q, 0.04, 0.96, samples);
+      if (s < 0.4) return 0;
+      weakest = Math.min(weakest, s);
+      total += s / 4;
+      // 角を越えて続く線は、紙の辺ではなく机や床の模様のことが多い
+      const inFrame = (t: number) => {
+        const x = p.x + (q.x - p.x) * t;
+        const y = p.y + (q.y - p.y) * t;
+        return x > 3 && y > 3 && x < w - 4 && y < h - 4;
+      };
+      if (inFrame(-0.12)) beyond += support(p, q, -0.12, -0.03, 6) / 8;
+      if (inFrame(1.12)) beyond += support(p, q, 1.03, 1.12, 6) / 8;
+    }
+    return total ** 4 * weakest * (1 - 0.4 * beyond) * area ** 0.3;
+  };
+
+  // 紙が写真からはみ出しているときのために、写真の端も候補に入れる
+  const lines: Line[] = [
+    ...findLines(channels, w, h),
+    { p: { x: 0, y: 0 }, d: { x: 1, y: 0 } },
+    { p: { x: 0, y: h - 1 }, d: { x: 1, y: 0 } },
+    { p: { x: 0, y: 0 }, d: { x: 0, y: 1 } },
+    { p: { x: w - 1, y: 0 }, d: { x: 0, y: 1 } },
+  ];
+  const angleBetween = (a: Line, b: Line) =>
+    Math.acos(Math.min(1, Math.abs(a.d.x * b.d.x + a.d.y * b.d.y)));
+  const center = { x: w / 2, y: h / 2 };
+  const offset = (l: Line) => (center.x - l.p.x) * l.d.y - (center.y - l.p.y) * l.d.x;
+  // 向かい合う辺の候補（ほぼ平行で、ある程度離れている2本）
+  const pairs: [Line, Line][] = [];
+  lines.forEach((a, i) =>
+    lines.slice(i + 1).forEach((b) => {
+      if (angleBetween(a, b) > Math.PI / 6) return;
+      const sameWay = a.d.x * b.d.x + a.d.y * b.d.y > 0 ? 1 : -1;
+      if (Math.abs(offset(a) - sameWay * offset(b)) > Math.min(w, h) * 0.2) pairs.push([a, b]);
+    }),
+  );
+
+  const slack = Math.max(w, h) * 0.02;
+  const candidates: { quad: Quad; score: number }[] = [];
+  pairs.forEach(([a, b], i) => {
+    for (const [c, d] of pairs.slice(i + 1)) {
+      if (angleBetween(a, c) < Math.PI / 3.6) continue;
+      const corners = [intersect(a, c), intersect(c, b), intersect(b, d), intersect(d, a)];
+      if (
+        !corners.every(
+          (p) => p && p.x > -slack && p.y > -slack && p.x < w + slack && p.y < h + slack,
+        )
+      )
+        continue;
+      const quad = orderCorners(corners as Point[]);
+      if (!isValidQuad(quad)) continue;
+      const score = evaluate(quad, 14);
+      if (score > 0) candidates.push({ quad, score });
+    }
+  });
+
+  /** 各辺を、近くの一番はっきりした境目に合わせ直す */
   const refine = (quad: Quad): Quad => {
-    const reach = Math.max(4, Math.round(Math.max(w, h) * 0.02));
-    const lines = quad.map((p, i): Line | null => {
+    const reach = Math.max(4, Math.round(Math.max(w, h) * 0.012));
+    const sides = quad.map((p, i): Line => {
       const q = quad[(i + 1) % 4];
       const len = distance(p, q);
       const d = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
       const points: Point[] = [];
       for (let k = 0; k < 60; k++) {
-        const t = 0.05 + (0.9 * k) / 59;
-        const x = p.x + (q.x - p.x) * t;
-        const y = p.y + (q.y - p.y) * t;
-        let strongest = 14;
+        const t = 0.04 + (0.92 * k) / 59;
+        let strongest = EDGE;
         let found: Point | null = null;
         for (let s = -reach; s <= reach; s += 0.5) {
-          const px = x - d.y * s;
-          const py = y + d.x * s;
-          if (px < 2 || py < 2 || px > w - 3 || py > h - 3) continue;
-          const strength = edgeStrength(px, py, -d.y, d.x);
+          const x = p.x + (q.x - p.x) * t - d.y * s;
+          const y = p.y + (q.y - p.y) * t + d.x * s;
+          const difference = sideDifference(x, y, -d.y, d.x);
+          const strength = difference ? Math.hypot(...difference) : 0;
           if (strength > strongest) {
             strongest = strength;
-            found = { x: px, y: py };
+            found = { x, y };
           }
         }
         if (found) points.push(found);
@@ -318,56 +306,23 @@ export function detectPaper({ data, width: w, height: h }: Pixels): Quad | null 
       return (points.length >= 20 && fitLine(points)) || { p, d };
     });
     const corners = quad.map((p, i) => {
-      const before = lines[(i + 3) % 4];
-      const after = lines[i];
-      const c = before && after && intersect(before, after);
-      return c && distance(c, p) < reach * 4
-        ? { x: clamp(c.x, 0, w - 1), y: clamp(c.y, 0, h - 1) }
-        : p;
+      const c = intersect(sides[(i + 3) % 4], sides[i]) ?? p;
+      const near = distance(c, p) < reach * 3 ? c : p;
+      return { x: clamp(near.x, 0, w - 1), y: clamp(near.y, 0, h - 1) };
     }) as Quad;
     return isValidQuad(corners) ? corners : quad;
   };
 
-  let bestScore = 0;
+  // 粗く絞ってから、境目に合わせ直して細かく比べる
+  candidates.sort((a, b) => b.score - a.score);
   let best: Quad | null = null;
-  const radius = Math.max(2, Math.round(Math.max(w, h) / 130));
-  for (const mask of masks) {
-    const closed = morph(morph(mask, w, h, radius, true), w, h, radius, false);
-    const opened = morph(morph(closed, w, h, radius, false), w, h, radius, true);
-    const region = largestRegion(opened, w, h);
-    if (region.area < n * 0.08) continue;
-    const corners = largestQuad(convexHull(region.edge));
-    if (!corners) continue;
-    const rough = orderCorners(corners);
-    if (!isValidQuad(rough)) continue;
-    const roughArea = polygonArea(rough);
-    // 四角形からはみ出す・欠けるほど低くなる
-    const fill = Math.min(region.area, roughArea) / Math.max(region.area, roughArea);
-    if (fill < 0.75) continue;
-
-    const quad = refine(rough);
-    const area = polygonArea(quad) / n;
-    if (area > 0.985) continue;
-    // 辺に沿って実際に色の境目があるか。写真の端で切れている辺は確かめられないので半分とする
-    const support = quad.map((p, i) => {
-      const q = quad[(i + 1) % 4];
-      const len = distance(p, q) || 1;
-      let hits = 0;
-      for (let k = 0; k < 40; k++) {
-        const t = 0.05 + (0.9 * k) / 39;
-        const x = p.x + (q.x - p.x) * t;
-        const y = p.y + (q.y - p.y) * t;
-        if (x < 3 || y < 3 || x > w - 4 || y > h - 4) hits += 0.5;
-        else if (edgeStrength(x, y, -(q.y - p.y) / len, (q.x - p.x) / len) > 14) hits++;
-      }
-      return hits / 40;
-    });
-    const edges = support.reduce((s, v) => s + v, 0) / 4;
-    if (edges < 0.6 || Math.min(...support) < 0.25) continue;
-    const score = fill ** 2 * edges ** 2 * Math.sqrt(area);
+  let bestScore = 0.2;
+  for (const { quad } of candidates.slice(0, 12)) {
+    const refined = refine(quad);
+    const score = evaluate(refined, 50);
     if (score > bestScore) {
       bestScore = score;
-      best = quad;
+      best = refined;
     }
   }
   return best;
@@ -519,7 +474,7 @@ const PAPER_WHITE = [252, 250, 245];
 
 /**
  * 影や照明のむらを取り、紙を白くする（渡した画像を書き換える）。
- * 紺紙などの色つきの紙は、白くせずに明るさのむらだけを直す。
+ * 紺紙などの色つきの紙は、色を損なわないよう何もしない。
  */
 export function whitenPaper(image: Pixels): Pixels {
   const { data, width: w, height: h } = image;
@@ -527,28 +482,19 @@ export function whitenPaper(image: Pixels): Pixels {
   if (!coefficients || coverage < 0.1) return image;
   const brightest = Math.max(...mean);
   const isWhitePaper = brightest > 90 && Math.min(...mean) / brightest > 0.6;
+  if (!isWhitePaper) return image;
 
-  const gain = [1, 1, 1];
   for (let y = 0, o = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     for (let x = 0; x < w; x++, o += 4) {
       const u = (x + 0.5) / w;
       for (let c = 0; c < 3; c++) {
         const k = coefficients[c];
-        const paper =
-          k[0] + k[1] * u + k[2] * v + k[3] * u * u + k[4] * u * v + k[5] * v * v;
+        const paper = k[0] + k[1] * u + k[2] * v + k[3] * u * u + k[4] * u * v + k[5] * v * v;
         // 推定が外れた隅でも、極端に明るくしない
-        gain[c] = mean[c] / clamp(paper, mean[c] * 0.5, mean[c] * 1.6);
-      }
-      if (isWhitePaper) {
-        for (let c = 0; c < 3; c++) {
-          const ratio = (data[o + c] * gain[c]) / mean[c];
-          // 紙の細かなざらつきを飛ばし、墨を少し締める
-          data[o + c] = PAPER_WHITE[c] * clamp((ratio - 0.06) / 0.88, 0, 1);
-        }
-      } else {
-        const even = clamp((gain[0] + gain[1] + gain[2]) / 3, 0.7, 1.5);
-        for (let c = 0; c < 3; c++) data[o + c] = data[o + c] * even;
+        const ratio = data[o + c] / clamp(paper, mean[c] * 0.5, mean[c] * 1.6);
+        // 紙の細かなざらつきを飛ばし、墨を少し締める
+        data[o + c] = PAPER_WHITE[c] * clamp((ratio - 0.06) / 0.88, 0, 1);
       }
     }
   }

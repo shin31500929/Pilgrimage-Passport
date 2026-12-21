@@ -1,5 +1,5 @@
 /**
- * ブラウザ内で写真を縮小して JPEG にする。
+ * ブラウザ内で写真を縮小・圧縮する。
  * 再エンコードするので、写真に含まれる位置情報などの EXIF も取り除かれる。
  */
 
@@ -14,14 +14,20 @@ export async function decode(file: Blob): Promise<ImageBitmap> {
   }
 }
 
-function toJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) =>
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error("画像を変換できませんでした。"))),
-      "image/jpeg",
+      type,
       quality,
     ),
   );
+}
+
+/** 同じ画質なら小さい WebP にする。WebP で書き出せないブラウザ（Safari など）では JPEG にする */
+async function compress(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  const webp = await toBlob(canvas, "image/webp", quality);
+  return webp.type === "image/webp" ? webp : toBlob(canvas, "image/jpeg", quality);
 }
 
 export function draw(bitmap: ImageBitmap | HTMLCanvasElement, maxEdge: number) {
@@ -33,7 +39,7 @@ export function draw(bitmap: ImageBitmap | HTMLCanvasElement, maxEdge: number) {
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("画像を変換できませんでした。");
-  // 透過 PNG は白背景にする（JPEG は透過できないため）
+  // 透過 PNG は白背景にする
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingQuality = "high";
@@ -41,16 +47,19 @@ export function draw(bitmap: ImageBitmap | HTMLCanvasElement, maxEdge: number) {
   return canvas;
 }
 
-/** 長辺 maxEdge 以下に縮小し、maxBytes に収まるまで画質を下げて JPEG にする */
+/** 長辺 maxEdge 以下に縮小し、maxBytes に収まるまで画質（足りなければ大きさ）を下げて圧縮する */
 export async function resize(
   bitmap: ImageBitmap | HTMLCanvasElement,
   maxEdge: number,
   maxBytes: number,
 ): Promise<ResizedImage> {
-  const canvas = draw(bitmap, maxEdge);
-  for (const quality of [0.9, 0.82, 0.72, 0.6]) {
-    const blob = await toJpeg(canvas, quality);
-    if (blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
+  // 画質を下げても収まらない細かい写真は、少し小さくする
+  for (const edge of [maxEdge, maxEdge * 0.75, maxEdge * 0.5]) {
+    const canvas = draw(bitmap, edge);
+    for (const quality of [0.8, 0.7, 0.6]) {
+      const blob = await compress(canvas, quality);
+      if (blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
+    }
   }
   throw new Error("写真が大きすぎて保存できませんでした。");
 }

@@ -232,7 +232,7 @@ export function ScanEditor({
         )}
 
         <div className="space-y-2">
-          <p className="text-sm text-stone-600">仕上がり（この画像を保存します）</p>
+          <p className="text-sm text-stone-600">仕上がり</p>
           {previewError && (
             <p role="alert" className="text-sm text-red-700">
               {previewError}

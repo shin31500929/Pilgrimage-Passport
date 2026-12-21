@@ -25,6 +25,17 @@ export async function signedImageUrls(
   return urls;
 }
 
+/** 1件の御朱印が使っているファイルの保存場所 */
+export function goshuinPaths(goshuin: {
+  image_path: string;
+  thumbnail_path: string;
+  original_path: string | null;
+}): string[] {
+  return [goshuin.image_path, goshuin.thumbnail_path, goshuin.original_path].filter(
+    (path) => path !== null,
+  );
+}
+
 /** 写真ファイルを削除する（失敗してもデータの削除は続ける） */
 export async function removeImages(supabase: Supabase, paths: string[]) {
   if (paths.length === 0) return;

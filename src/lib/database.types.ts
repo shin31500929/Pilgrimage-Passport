@@ -143,6 +143,8 @@ export type Database = {
           notes: string | null;
           image_path: string;
           thumbnail_path: string;
+          /** 切り抜く前の写真。null なら image_path が写真そのもの */
+          original_path: string | null;
           image_width: number | null;
           image_height: number | null;
           created_at: string;
@@ -157,6 +159,8 @@ export type Database = {
           notes?: string | null;
           image_path: string;
           thumbnail_path: string;
+          /** 切り抜く前の写真。null なら image_path が写真そのもの */
+          original_path?: string | null;
           image_width?: number | null;
           image_height?: number | null;
           created_at?: string;

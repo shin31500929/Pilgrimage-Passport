@@ -97,7 +97,7 @@ export function GoshuinForm({
           label="御朱印の写真"
           htmlFor="photo"
           error={imageError ?? e.image}
-          hint="紙の部分を自動で切り抜きます。保存するのは仕上がりの画像だけで、元の写真や位置情報などの撮影データは保存されません。"
+          hint="紙の部分を自動で切り抜きます。元の写真も残すので、後からやり直せます。位置情報などの撮影データは保存されません。"
           required
         >
           <input

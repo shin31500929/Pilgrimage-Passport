@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/ui";
 import { signedImageUrls } from "@/lib/goshuin";
 import { requireUser } from "@/lib/supabase/server";
-import { replaceGoshuinImage } from "../../actions";
+import { updateGoshuinImage } from "../../actions";
 import { RescanForm } from "./rescan-form";
 
 export const metadata: Metadata = { title: "写真を切り抜く" };
@@ -13,19 +13,22 @@ export default async function ScanGoshuinPage({ params }: PageProps<"/goshuin/[i
   const { supabase } = await requireUser();
   const { data: goshuin } = await supabase
     .from("goshuin")
-    .select("id, image_path, shrine:shrines!inner(name)")
+    .select("id, image_path, original_path, shrine:shrines!inner(name)")
     .eq("id", id)
     .maybeSingle();
   if (!goshuin) notFound();
-  const urls = await signedImageUrls(supabase, [goshuin.image_path]);
+  // 何度やり直しても画質が落ちないよう、いつも元の写真から切り抜く
+  const photoPath = goshuin.original_path ?? goshuin.image_path;
+  const urls = await signedImageUrls(supabase, [photoPath]);
 
   return (
     <>
       <PageHeader title={`${goshuin.shrine.name} の御朱印の写真を切り抜く`} />
       <div className="rounded-lg bg-white p-6 shadow-sm">
         <RescanForm
-          action={replaceGoshuinImage.bind(null, goshuin.id, goshuin.image_path)}
-          imageUrl={urls.get(goshuin.image_path) ?? null}
+          action={updateGoshuinImage.bind(null, goshuin.id, goshuin.image_path)}
+          imageUrl={urls.get(photoPath) ?? null}
+          cropped={goshuin.original_path !== null}
           cancelHref={`/goshuin/${goshuin.id}`}
         />
       </div>
