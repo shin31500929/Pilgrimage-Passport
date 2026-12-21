@@ -1,24 +1,41 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { RecordSearchForm } from "@/components/record-search-form";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { SHRINE_KIND_LABELS, formatDate } from "@/lib/format";
+import { matchesTerms, searchTerms } from "@/lib/search";
 import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "参拝記録" };
 
-export default async function VisitsPage() {
+export default async function VisitsPage({ searchParams }: PageProps<"/visits">) {
+  const { q: qParam } = await searchParams;
+  const q = typeof qParam === "string" ? qParam.trim() : "";
+  const terms = searchTerms(q);
   const { supabase } = await requireUser();
-  const { data: visits, error } = await supabase
+  const { data, error } = await supabase
     .from("visits")
-    .select("id, visited_on, notes, shrine:shrines!inner(id, name, kind, prefecture)")
+    .select("id, visited_on, notes, shrine:shrines!inner(id, name, name_kana, kind, prefecture, address)")
     .order("visited_on", { ascending: false })
     .order("created_at", { ascending: false });
 
   if (error) throw new Error("参拝記録を読み込めませんでした。");
 
+  const visits = data.filter((v) =>
+    matchesTerms(terms, [
+      v.shrine.name,
+      v.shrine.name_kana,
+      `${v.shrine.prefecture ?? ""}${v.shrine.address ?? ""}`,
+      SHRINE_KIND_LABELS[v.shrine.kind],
+      v.notes,
+      v.visited_on,
+      formatDate(v.visited_on),
+    ]),
+  );
+
   // 年ごとにまとめる
-  const byYear = new Map<string, NonNullable<typeof visits>>();
-  for (const v of visits ?? []) {
+  const byYear = new Map<string, typeof visits>();
+  for (const v of visits) {
     const year = v.visited_on.slice(0, 4);
     byYear.set(year, [...(byYear.get(year) ?? []), v]);
   }
@@ -26,7 +43,15 @@ export default async function VisitsPage() {
   return (
     <>
       <PageHeader title="参拝記録" />
-      {byYear.size === 0 ? (
+      {data.length > 0 && <RecordSearchForm action="/visits" q={q} />}
+      {terms.length > 0 && visits.length > 0 && (
+        <p className="mb-4 text-sm text-stone-500">
+          「{q}」の検索結果（{visits.length} 件）
+        </p>
+      )}
+      {data.length > 0 && visits.length === 0 ? (
+        <EmptyState>「{q}」に合う参拝記録は見つかりませんでした。</EmptyState>
+      ) : byYear.size === 0 ? (
         <EmptyState>
           <p>まだ参拝記録がありません。</p>
           <p className="mt-1 text-sm">

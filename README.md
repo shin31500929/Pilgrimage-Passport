@@ -74,7 +74,7 @@ cp .env.example .env.local
 # Supabase のクラウドプロジェクトに適用する場合
 npx supabase login
 npx supabase link --project-ref <your-project-ref>
-npx supabase db push
+npx supabase db push --remote
 
 # ローカル（Docker）で動かす場合
 npx supabase start   # 表示された API_URL と PUBLISHABLE_KEY を .env.local に設定
@@ -142,6 +142,12 @@ Pilgrimage-Passport/
 - **shrine_notes（寺社ごとのメモ）**：ユーザーごと・寺社ごとに1件の自分だけのメモ
 - **visits（参拝記録）**：寺社、参拝日（後から変更可）、メモ。1つの寺社に何度でも記録できます
 - **goshuin（御朱印）**：寺社、参拝記録（任意）、いただいた日、メモ、写真とサムネイルの保存場所
+
+### 地図のフィルターと検索
+
+- 地図は、種別（神社／寺院）、参拝済み・未参拝、都道府県でしぼり込めます。全国表示では自分が参拝した寺社だけを表示し、拡大するか都道府県を選ぶと未参拝の寺社も表示します（一度に最大3,000件）。
+- 寺社は名称・ふりがな・所在地から、参拝記録と御朱印は寺社名・所在地・メモ・日付から探せます。空白で区切るとすべての語を含むものを探します。
+- 全角・半角、カタカナ・ひらがな、「ヶ」と「ケ」の違いは区別しません。変換はデータベースの `normalize_search_text` と `src/lib/search.ts` の両方にあるので、変えるときは両方をそろえてください。
 
 ### 御朱印の写真の保存方法
 

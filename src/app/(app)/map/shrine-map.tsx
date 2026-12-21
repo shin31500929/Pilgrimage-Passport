@@ -3,15 +3,33 @@
 import "leaflet/dist/leaflet.css";
 import type * as Leaflet from "leaflet";
 import { useEffect, useRef, useState } from "react";
-import type { Database, ShrineKind } from "@/lib/database.types";
+import type { MapShrines, ShrineKind } from "@/lib/database.types";
+import { PREFECTURES } from "@/lib/format";
+import { PREFECTURE_BOUNDS } from "@/lib/prefecture-bounds";
 
-type MapShrine = Database["public"]["Functions"]["shrines_in_bounds"]["Returns"][number];
+type MapShrine = MapShrines["shrines"][number];
+type Prefecture = (typeof PREFECTURES)[number];
 type VisitFilter = "all" | "visited" | "unvisited";
+type Filters = {
+  kinds: Record<"shrine" | "temple", boolean>;
+  visit: VisitFilter;
+  /** 空文字は全国 */
+  prefecture: Prefecture | "";
+};
 
-/** これより拡大したら全寺社を表示する（それ以下は自分が参拝した寺社だけ） */
+/**
+ * これより拡大したら全寺社を表示する（それ以下は自分が参拝した寺社だけ）。
+ * 都道府県を選んでいるときは件数が限られるので、拡大しなくても表示する
+ */
 const MIN_ZOOM_FOR_ALL = 12;
 const JAPAN_VIEW = { center: [36.2, 137.8] as [number, number], zoom: 5 };
 const VIEW_STORAGE_KEY = "shrine-map-view";
+const FILTERS_STORAGE_KEY = "shrine-map-filters";
+const DEFAULT_FILTERS: Filters = {
+  kinds: { shrine: true, temple: true },
+  visit: "all",
+  prefecture: "",
+};
 
 const KIND_COLORS: Record<ShrineKind, string> = {
   shrine: "#c2412d",
@@ -44,6 +62,23 @@ function loadSavedView() {
   return JAPAN_VIEW;
 }
 
+/** 寺社ページから地図に戻ったときのために、タブを閉じるまでフィルターを覚えておく */
+function loadSavedFilters(): Filters {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(FILTERS_STORAGE_KEY) ?? "null");
+    if (saved) {
+      return {
+        kinds: { shrine: saved.kinds?.shrine !== false, temple: saved.kinds?.temple !== false },
+        visit: ["visited", "unvisited"].includes(saved.visit) ? saved.visit : "all",
+        prefecture: PREFECTURES.includes(saved.prefecture) ? saved.prefecture : "",
+      };
+    }
+  } catch {
+    // 保存されたフィルターが壊れていたら使わない
+  }
+  return DEFAULT_FILTERS;
+}
+
 function popupContent(s: MapShrine) {
   // 寺社名は外部データなので textContent で入れる
   const root = document.createElement("div");
@@ -70,7 +105,7 @@ type MapContext = {
   map: Leaflet.Map | null;
   L: typeof Leaflet | null;
   layer: Leaflet.LayerGroup | null;
-  filters: { kinds: Record<"shrine" | "temple", boolean>; visitFilter: VisitFilter };
+  filters: Filters;
   /** 古い読み込み結果で上書きしないための通し番号 */
   requestId: { current: number };
   setStatus: (status: string) => void;
@@ -80,13 +115,18 @@ type MapContext = {
 async function loadShrines({ map, L, layer, filters, requestId: counter, setStatus }: MapContext) {
   if (!map || !L || !layer) return;
 
-  const { kinds, visitFilter } = filters;
-  const selectedKinds = (Object.keys(kinds) as ("shrine" | "temple")[]).filter((k) => kinds[k]);
-  const zoom = map.getZoom();
-  const onlyMine = visitFilter === "visited" || zoom < MIN_ZOOM_FOR_ALL;
-  if (selectedKinds.length === 0) {
+  const { kinds, visit, prefecture } = filters;
+  const showsUnvisited = prefecture !== "" || map.getZoom() >= MIN_ZOOM_FOR_ALL;
+  if (!kinds.shrine && !kinds.temple) {
+    counter.current++; // 読み込み中の結果は使わない
     layer.clearLayers();
     setStatus("神社・寺院のどちらかを選んでください。");
+    return;
+  }
+  if (visit === "unvisited" && !showsUnvisited) {
+    counter.current++;
+    layer.clearLayers();
+    setStatus("未参拝の寺社は、地図を拡大するか都道府県を選ぶと表示されます。");
     return;
   }
 
@@ -96,12 +136,15 @@ async function loadShrines({ map, L, layer, filters, requestId: counter, setStat
     w: String(b.getWest()),
     n: String(b.getNorth()),
     e: String(b.getEast()),
-    kinds: selectedKinds.join(","),
-    mine: onlyMine ? "1" : "0",
   });
+  // 両方選んでいるときは、種別が「その他」の寺社も含めてすべて表示する
+  if (!kinds.shrine || !kinds.temple) params.set("kinds", kinds.shrine ? "shrine" : "temple");
+  if (prefecture) params.set("pref", prefecture);
+  if (visit === "unvisited") params.set("recorded", "0");
+  else if (visit === "visited" || !showsUnvisited) params.set("recorded", "1");
   const requestId = ++counter.current;
   setStatus("読み込み中…");
-  let json: { shrines: MapShrine[]; truncated: boolean };
+  let json: MapShrines;
   try {
     const res = await fetch(`/api/shrines/in-bounds?${params}`);
     if (!res.ok) throw new Error(String(res.status));
@@ -113,9 +156,7 @@ async function loadShrines({ map, L, layer, filters, requestId: counter, setStat
   }
   if (requestId !== counter.current) return; // 新しい読み込みが始まっている
 
-  let shrines = json.shrines;
-  if (visitFilter === "unvisited") shrines = shrines.filter((s) => !s.visited);
-
+  const { shrines, total } = json;
   layer.clearLayers();
   for (const s of shrines) {
     const mine = s.visited || s.has_goshuin;
@@ -136,16 +177,17 @@ async function loadShrines({ map, L, layer, filters, requestId: counter, setStat
   if (usesOsm) map.attributionControl.addAttribution(OSM_ATTRIBUTION);
   else map.attributionControl.removeAttribution(OSM_ATTRIBUTION);
 
-  if (onlyMine && visitFilter !== "visited") {
+  const label = { all: "", visited: "参拝済み・御朱印ありの", unvisited: "未参拝の" }[visit];
+  if (visit === "all" && !showsUnvisited) {
     setStatus(
-      `参拝した寺社 ${shrines.length} 件を表示中。さらに拡大すると、まだ参拝していない寺社も表示されます。`,
+      `参拝した寺社 ${total.toLocaleString()} 件を表示中。地図を拡大するか都道府県を選ぶと、まだ参拝していない寺社も表示されます。`,
     );
-  } else if (json.truncated) {
+  } else if (total > shrines.length) {
     setStatus(
-      `寺社が多いため ${shrines.length} 件だけ表示しています。拡大するとすべて表示されます。`,
+      `この範囲の${prefecture && `${prefecture}の`}${label}寺社 ${total.toLocaleString()} 件のうち ${shrines.length.toLocaleString()} 件を表示しています。拡大するとすべて表示されます。`,
     );
   } else {
-    setStatus(`この範囲の寺社 ${shrines.length} 件`);
+    setStatus(`この範囲の${prefecture && `${prefecture}の`}${label}寺社 ${total.toLocaleString()} 件`);
   }
 }
 
@@ -157,14 +199,12 @@ export function ShrineMap({ focus }: { focus: { lat: number; lng: number } | nul
   const leafletRef = useRef<typeof Leaflet | null>(null);
   const requestRef = useRef(0);
 
-  const [kinds, setKinds] = useState<Record<"shrine" | "temple", boolean>>({
-    shrine: true,
-    temple: true,
-  });
-  const [visitFilter, setVisitFilter] = useState<VisitFilter>("all");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [status, setStatus] = useState("読み込み中…");
   const [locating, setLocating] = useState(false);
-  const filtersRef = useRef({ kinds, visitFilter });
+  const filtersRef = useRef(filters);
 
   function reload() {
     return loadShrines({
@@ -175,6 +215,23 @@ export function ShrineMap({ focus }: { focus: { lat: number; lng: number } | nul
       requestId: requestRef,
       setStatus,
     });
+  }
+
+  /** 地図の移動とフィルターの変更が続いたときは、最後に1回だけ読み込む */
+  function scheduleReload() {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(reload, 250);
+  }
+
+  function changeFilters(change: Partial<Filters>) {
+    const next = { ...filters, ...change };
+    setFilters(next);
+    filtersRef.current = next;
+    sessionStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(next));
+    if (change.prefecture) {
+      mapRef.current?.fitBounds(PREFECTURE_BOUNDS[change.prefecture], { animate: false });
+    }
+    scheduleReload();
   }
 
   // 地図の作成（1回だけ）
@@ -201,33 +258,32 @@ export function ShrineMap({ focus }: { focus: { lat: number; lng: number } | nul
       layerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
       map.on("moveend", () => {
         const c = map!.getCenter();
         localStorage.setItem(
           VIEW_STORAGE_KEY,
           JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map!.getZoom() }),
         );
-        clearTimeout(timer);
-        timer = setTimeout(reload, 250);
+        scheduleReload();
       });
+      // 寺社ページから場所を見に来たときは、その寺社が隠れないようにフィルターを使わない
+      if (!focus) {
+        const saved = loadSavedFilters();
+        filtersRef.current = saved;
+        setFilters(saved);
+      }
       reload();
     });
 
     return () => {
       cancelled = true;
+      clearTimeout(timerRef.current);
       map?.remove();
       mapRef.current = null;
     };
     // 地図は最初の表示位置で1回だけ作る
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // フィルターを変えたら読み込み直す
-  useEffect(() => {
-    filtersRef.current = { kinds, visitFilter };
-    reload();
-  }, [kinds, visitFilter]);
 
   function showCurrentLocation() {
     if (!navigator.geolocation) return;
@@ -254,8 +310,10 @@ export function ShrineMap({ focus }: { focus: { lat: number; lng: number } | nul
             <label key={k} className="flex items-center gap-1.5">
               <input
                 type="checkbox"
-                checked={kinds[k]}
-                onChange={(e) => setKinds((prev) => ({ ...prev, [k]: e.target.checked }))}
+                checked={filters.kinds[k]}
+                onChange={(e) =>
+                  changeFilters({ kinds: { ...filters.kinds, [k]: e.target.checked } })
+                }
                 className="accent-vermilion"
               />
               <span
@@ -270,13 +328,28 @@ export function ShrineMap({ focus }: { focus: { lat: number; lng: number } | nul
         <label className="flex items-center gap-2">
           <span className="text-stone-600">参拝</span>
           <select
-            value={visitFilter}
-            onChange={(e) => setVisitFilter(e.target.value as VisitFilter)}
+            value={filters.visit}
+            onChange={(e) => changeFilters({ visit: e.target.value as VisitFilter })}
             className="rounded-md border border-stone-300 bg-white px-2 py-1"
           >
             <option value="all">すべて</option>
             <option value="visited">参拝済み・御朱印あり</option>
             <option value="unvisited">未参拝</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="text-stone-600">都道府県</span>
+          <select
+            value={filters.prefecture}
+            onChange={(e) => changeFilters({ prefecture: e.target.value as Prefecture | "" })}
+            className="rounded-md border border-stone-300 bg-white px-2 py-1"
+          >
+            <option value="">全国</option>
+            {PREFECTURES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
           </select>
         </label>
         <button
