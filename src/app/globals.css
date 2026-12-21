@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme {
+  --color-vermilion: #c2412d;
+  --color-vermilion-dark: #9f3221;
+  --color-washi: #f7f3ea;
+  --font-sans: var(--font-noto-sans-jp), "Hiragino Sans", "Yu Gothic", sans-serif;
+}
+
+body {
+  background: var(--color-washi);
+  color: var(--color-stone-900);
+}
