@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { DeleteButton } from "@/components/delete-button";
 import { ButtonLink, EmptyState } from "@/components/ui";
 import { SHRINE_KIND_LABELS, formatDate, todayInJapan } from "@/lib/format";
+import { signedImageUrls } from "@/lib/goshuin";
 import { requireUser } from "@/lib/supabase/server";
+import { GoshuinGrid } from "../../goshuin/goshuin-grid";
 import { createVisit } from "../../visits/actions";
 import { VisitForm } from "../../visits/visit-form";
 import { deleteShrine } from "../actions";
@@ -13,11 +15,24 @@ async function getShrine(id: string) {
   const { supabase } = await requireUser();
   const { data } = await supabase
     .from("shrines")
-    .select("*, visits(id, visited_on, notes)")
+    .select("*, visits(id, visited_on, notes), goshuin(id, received_on, thumbnail_path)")
     .eq("id", id)
     .order("visited_on", { referencedTable: "visits", ascending: false })
+    .order("received_on", { referencedTable: "goshuin", ascending: false, nullsFirst: false })
     .maybeSingle();
-  return data;
+  if (!data) return null;
+  const urls = await signedImageUrls(
+    supabase,
+    data.goshuin.map((g) => g.thumbnail_path),
+  );
+  return {
+    ...data,
+    goshuinCards: data.goshuin.map((g) => ({
+      id: g.id,
+      received_on: g.received_on,
+      thumbnailUrl: urls.get(g.thumbnail_path),
+    })),
+  };
 }
 
 export async function generateMetadata({ params }: PageProps<"/shrines/[id]">): Promise<Metadata> {
@@ -51,7 +66,7 @@ export default async function ShrinePage({ params }: PageProps<"/shrines/[id]">)
             </ButtonLink>
             <DeleteButton
               action={deleteShrine.bind(null, shrine.id)}
-              confirmMessage={`「${shrine.name}」と参拝記録 ${shrine.visits.length} 件を削除します。よろしいですか？`}
+              confirmMessage={`「${shrine.name}」と参拝記録 ${shrine.visits.length} 件、御朱印 ${shrine.goshuin.length} 枚を削除します。よろしいですか？`}
             />
           </div>
         </div>
@@ -92,6 +107,25 @@ export default async function ShrinePage({ params }: PageProps<"/shrines/[id]">)
       </dl>
 
       <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-bold text-stone-900">
+            御朱印{" "}
+            <span className="text-base font-normal text-stone-500">
+              （{shrine.goshuin.length} 枚）
+            </span>
+          </h2>
+          <ButtonLink href={`/shrines/${shrine.id}/goshuin/new`} variant="secondary">
+            ＋ 御朱印を追加
+          </ButtonLink>
+        </div>
+        {shrine.goshuinCards.length === 0 ? (
+          <EmptyState>まだ御朱印が保存されていません。</EmptyState>
+        ) : (
+          <GoshuinGrid items={shrine.goshuinCards} />
+        )}
+      </section>
+
+      <section className="space-y-4">
         <h2 className="text-lg font-bold text-stone-900">
           参拝履歴{" "}
           <span className="text-base font-normal text-stone-500">
@@ -120,12 +154,20 @@ export default async function ShrinePage({ params }: PageProps<"/shrines/[id]">)
                     <p className="mt-0.5 whitespace-pre-wrap text-sm text-stone-600">{v.notes}</p>
                   )}
                 </div>
-                <Link
-                  href={`/visits/${v.id}/edit`}
-                  className="shrink-0 text-sm text-stone-500 hover:text-vermilion"
-                >
-                  日付・メモを変更
-                </Link>
+                <div className="flex shrink-0 flex-col items-end gap-1 text-sm sm:flex-row sm:gap-4">
+                  <Link
+                    href={`/shrines/${shrine.id}/goshuin/new?visit=${v.id}`}
+                    className="text-stone-500 hover:text-vermilion"
+                  >
+                    御朱印を追加
+                  </Link>
+                  <Link
+                    href={`/visits/${v.id}/edit`}
+                    className="text-stone-500 hover:text-vermilion"
+                  >
+                    日付・メモを変更
+                  </Link>
+                </div>
               </li>
             ))}
           </ul>

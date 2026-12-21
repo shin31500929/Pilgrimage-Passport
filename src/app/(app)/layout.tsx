@@ -22,6 +22,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <Link href="/visits" className="text-stone-700 hover:text-vermilion">
               参拝記録
             </Link>
+            <Link href="/goshuin" className="text-stone-700 hover:text-vermilion">
+              御朱印
+            </Link>
             <form action={signOut}>
               <button
                 type="submit"

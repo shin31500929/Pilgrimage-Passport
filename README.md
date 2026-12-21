@@ -44,7 +44,7 @@ Pilgrimage Passportは、神社や寺院への参拝記録と御朱印を管理�
 | Frontend | [Next.js](https://nextjs.org/) 16（App Router / Server Actions）、React 19、TypeScript、Tailwind CSS 4 |
 | Backend | Next.js Server Actions ＋ [Supabase](https://supabase.com/)（認証・API） |
 | Database | Supabase（PostgreSQL、Row Level Security で自分のデータだけを読み書き） |
-| Image Storage | Supabase Storage（御朱印の写真、実装予定） |
+| Image Storage | Supabase Storage（御朱印の写真。非公開バケット `goshuin` に本人のフォルダごとに保存） |
 | Map API | [Leaflet](https://leafletjs.com/) ＋ OpenStreetMap（実装予定） |
 | Infrastructure | Vercel（Next.js）＋ Supabase（予定） |
 
@@ -97,8 +97,9 @@ Pilgrimage-Passport/
 ├── src/
 │   ├── app/
 │   │   ├── (app)/                # ログインが必要な画面
-│   │   │   ├── shrines/          # 寺社の一覧・登録・詳細・編集
-│   │   │   └── visits/           # 参拝記録の一覧・編集（参拝日の変更）
+│   │   │   ├── shrines/          # 寺社の一覧・登録・詳細・編集、寺社ごとの御朱印追加
+│   │   │   ├── visits/           # 参拝記録の一覧・編集（参拝日の変更）
+│   │   │   └── goshuin/          # 御朱印の一覧（ギャラリー）・詳細・編集
 │   │   ├── login/                # ログイン・新規登録
 │   │   └── auth/confirm/         # 確認メールからの戻り先
 │   ├── components/               # 共通UI
@@ -108,7 +109,7 @@ Pilgrimage-Passport/
 │   └── proxy.ts                  # セッション更新と未ログイン時のリダイレクト
 ├── supabase/
 │   ├── config.jsonc              # ローカル Supabase の設定
-│   └── migrations/               # テーブル定義（寺社・参拝記録）
+│   └── migrations/               # テーブル定義（寺社・参拝記録・御朱印）と写真用バケット
 └── README.md
 ```
 
@@ -116,6 +117,14 @@ Pilgrimage-Passport/
 
 - **shrines（寺社）**：名称、種別（神社／寺院／その他）、都道府県、住所、緯度・経度、Webサイト、メモ
 - **visits（参拝記録）**：寺社、参拝日（後から変更可）、メモ。1つの寺社に何度でも記録できます
+- **goshuin（御朱印）**：寺社、参拝記録（任意）、いただいた日、メモ、写真とサムネイルの保存場所
+
+### 御朱印の写真の保存方法
+
+- 写真は Supabase Storage の非公開バケット `goshuin` に `<ユーザーID>/<御朱印ID>.jpg`（一覧用は `_thumb.jpg`）として保存します。Storage のポリシーで、自分のフォルダ以外は読み書きできません。
+- 表示するときはサーバーで1時間有効な一時URL（署名付きURL）を発行します。
+- アップロード前にブラウザで長辺2560px（サムネイルは640px）の JPEG に縮小します。容量を抑えるとともに、位置情報などの EXIF も取り除かれます。
+- 御朱印や寺社を削除すると、写真ファイルも一緒に削除します。参拝記録を削除した場合は、御朱印は残り紐付けだけが外れます。
 
 ## Target
 

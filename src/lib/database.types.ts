@@ -69,6 +69,53 @@ export type Database = {
           },
         ];
       };
+      goshuin: {
+        Row: {
+          id: string;
+          user_id: string;
+          shrine_id: string;
+          visit_id: string | null;
+          received_on: string | null;
+          notes: string | null;
+          image_path: string;
+          thumbnail_path: string;
+          image_width: number | null;
+          image_height: number | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id?: string;
+          shrine_id: string;
+          visit_id?: string | null;
+          received_on?: string | null;
+          notes?: string | null;
+          image_path: string;
+          thumbnail_path: string;
+          image_width?: number | null;
+          image_height?: number | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["goshuin"]["Insert"]>;
+        Relationships: [
+          {
+            foreignKeyName: "goshuin_shrine_id_fkey";
+            columns: ["shrine_id"];
+            isOneToOne: false;
+            referencedRelation: "shrines";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "goshuin_visit_id_fkey";
+            columns: ["visit_id"];
+            isOneToOne: false;
+            referencedRelation: "visits";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: { [_ in never]: never };
     Functions: { [_ in never]: never };
@@ -81,3 +128,4 @@ export type Database = {
 
 export type Shrine = Database["public"]["Tables"]["shrines"]["Row"];
 export type Visit = Database["public"]["Tables"]["visits"]["Row"];
+export type Goshuin = Database["public"]["Tables"]["goshuin"]["Row"];
