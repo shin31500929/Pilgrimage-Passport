@@ -36,33 +36,41 @@ async function upsert(rows, onConflict) {
   }
 }
 
-/** 以前 OSM だけの寺社として取り込んだ行が、今回法人番号と結びついた場合は、その行に法人番号を付ける */
-async function adoptOsmOnlyRows(rows) {
-  const refs = rows.filter((r) => r.osm_ref).map((r) => r.osm_ref);
-  if (refs.length === 0) return;
+/**
+ * OSM の ID は一意なので、今回の行に付ける ID を別の行がすでに持っていたら先に整理する。
+ * - 以前 OSM だけの寺社として取り込んだ行 → 今回法人番号と結びついたので、その行に法人番号を付ける
+ *   （ユーザーの参拝記録などが紐づいている可能性があるため、行は消さない）
+ * - 別の法人番号の行（照合結果が変わった）→ その行から OSM の ID を外す
+ */
+async function releaseOsmRefs(rows) {
+  const corpByRef = new Map(
+    rows.filter((r) => r.osm_ref).map((r) => [r.osm_ref, r.corporate_number]),
+  );
+  if (corpByRef.size === 0) return;
   const { data, error } = await supabase
     .from("shrines")
-    .select("id, osm_ref")
-    .in("osm_ref", refs)
-    .is("corporate_number", null)
+    .select("id, osm_ref, corporate_number")
+    .in("osm_ref", [...corpByRef.keys()])
     .eq("source", "dataset");
   if (error) throw new Error(error.message);
   for (const row of data ?? []) {
-    const corp = rows.find((r) => r.osm_ref === row.osm_ref);
-    const { data: existing } = await supabase
-      .from("shrines")
-      .select("id")
-      .eq("corporate_number", corp.corporate_number)
-      .maybeSingle();
-    if (existing) {
-      // 法人番号の行がすでにあるので、そちらに OSM の ID を譲る
-      await supabase.from("shrines").update({ osm_ref: null }).eq("id", row.id);
-    } else {
-      await supabase
+    const corporateNumber = corpByRef.get(row.osm_ref);
+    if (row.corporate_number === corporateNumber) continue;
+    if (row.corporate_number === null) {
+      const { data: existing } = await supabase
         .from("shrines")
-        .update({ corporate_number: corp.corporate_number })
-        .eq("id", row.id);
+        .select("id")
+        .eq("corporate_number", corporateNumber)
+        .maybeSingle();
+      if (!existing) {
+        await supabase
+          .from("shrines")
+          .update({ corporate_number: corporateNumber })
+          .eq("id", row.id);
+        continue;
+      }
     }
+    await supabase.from("shrines").update({ osm_ref: null }).eq("id", row.id);
   }
 }
 
@@ -73,12 +81,13 @@ let total = 0;
 async function flush(force = false) {
   const before = total;
   if (corp.length >= BATCH || (force && corp.length)) {
-    await adoptOsmOnlyRows(corp);
+    await releaseOsmRefs(corp);
     await upsert(corp, "corporate_number");
     total += corp.length;
     corp = [];
   }
   if (osmOnly.length >= BATCH || (force && osmOnly.length)) {
+    await releaseOsmRefs(osmOnly);
     await upsert(osmOnly, "osm_ref");
     total += osmOnly.length;
     osmOnly = [];

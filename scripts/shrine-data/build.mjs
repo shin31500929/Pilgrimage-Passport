@@ -139,6 +139,9 @@ function normalizeName(s) {
 const MATCH_RADIUS_KM = { block: 1.5, town: 3, city: 12 };
 
 /** OpenStreetMap の寺社（fetch-osm.mjs で取得）を照合して補う */
+// 県境付近の寺社は隣り合う2県の OSM データに入っているので、1回だけ使う
+const usedOsmRefs = new Set();
+
 function mergeOsm(pref, records) {
   const file = dataPath("osm", `JP-${pref}.json`);
   if (!existsSync(file)) return { matched: 0, added: 0, available: false };
@@ -154,6 +157,8 @@ function mergeOsm(pref, records) {
   let matched = 0;
   let added = 0;
   for (const el of elements) {
+    const ref = `${el.type}/${el.id}`;
+    if (usedOsmRefs.has(ref)) continue;
     const tags = el.tags ?? {};
     const name = tags["name:ja"] || tags.name;
     const lat = el.lat ?? el.center?.lat;
@@ -161,7 +166,7 @@ function mergeOsm(pref, records) {
     if (!name || lat === undefined || lng === undefined) continue;
     const pos = { lat, lng };
     const osm = {
-      osm_ref: `${el.type}/${el.id}`,
+      osm_ref: ref,
       website: tags.website || tags["contact:website"] || tags.url || null,
       wikipedia: tags.wikipedia || null,
       wikidata: tags.wikidata || null,
@@ -188,6 +193,7 @@ function mergeOsm(pref, records) {
         location_precision: "exact",
         website: target.website ?? osm.website,
       });
+      usedOsmRefs.add(ref);
       matched++;
       continue;
     }
@@ -213,6 +219,7 @@ function mergeOsm(pref, records) {
       longitude: round(lng),
       location_precision: "exact",
     });
+    usedOsmRefs.add(ref);
     added++;
   }
   return { matched, added, available: true };
