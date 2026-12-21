@@ -18,7 +18,12 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ja" className={`${notoSansJp.variable} h-full antialiased`}>
+    // 翻訳拡張機能などが <html> にクラスを足しても警告を出さない（この要素の属性だけが対象）
+    <html
+      lang="ja"
+      className={`${notoSansJp.variable} h-full antialiased`}
+      suppressHydrationWarning
+    >
       <body className="flex min-h-full flex-col font-sans">{children}</body>
     </html>
   );
