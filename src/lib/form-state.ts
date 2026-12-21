@@ -3,6 +3,8 @@ export type FormState = {
   fieldErrors?: Record<string, string>;
   /** エラー時に入力内容を保持するための送信値（React はアクション後にフォームをリセットするため） */
   values?: Record<string, string>;
+  /** 同じ画面のまま保存できたとき true */
+  saved?: boolean;
 };
 
 export const initialFormState: FormState = {};

@@ -48,7 +48,7 @@ function parseShrineForm(formData: FormData) {
       latitude,
       longitude,
       website,
-      notes: textOrNull(formData.get("notes")),
+      location_precision: latitude === null ? null : ("exact" as const),
     },
   };
 }
@@ -90,6 +90,39 @@ export async function updateShrine(
   revalidatePath("/shrines");
   revalidatePath(`/shrines/${id}`);
   redirect(`/shrines/${id}`);
+}
+
+/** 寺社ごとの自分のメモを保存する（空にすると削除） */
+export async function saveShrineNote(
+  shrineId: string,
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const notes = textOrNull(formData.get("notes"));
+  if (notes && notes.length > 10000)
+    return {
+      fieldErrors: { notes: "メモは10000文字以内で入力してください。" },
+      values: submittedValues(formData),
+    };
+
+  const { supabase, user } = await requireUser();
+  const { error } = notes
+    ? await supabase
+        .from("shrine_notes")
+        .upsert(
+          { user_id: user.id, shrine_id: shrineId, notes },
+          { onConflict: "user_id,shrine_id" },
+        )
+    : await supabase.from("shrine_notes").delete().eq("shrine_id", shrineId).eq("user_id", user.id);
+  if (error)
+    return {
+      error: "メモを保存できませんでした。もう一度お試しください。",
+      values: submittedValues(formData),
+    };
+
+  revalidatePath(`/shrines/${shrineId}`);
+  revalidatePath("/shrines");
+  return { saved: true };
 }
 
 export async function deleteShrine(id: string) {

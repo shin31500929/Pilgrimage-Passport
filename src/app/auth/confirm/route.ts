@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
   const dest = request.nextUrl.clone();
   dest.search = "";
-  dest.pathname = ok ? "/shrines" : "/login";
+  dest.pathname = ok ? "/map" : "/login";
   if (!ok) dest.searchParams.set("error", "confirm");
   return NextResponse.redirect(dest);
 }

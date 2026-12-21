@@ -45,7 +45,7 @@ Pilgrimage Passportは、神社や寺院への参拝記録と御朱印を管理�
 | Backend | Next.js Server Actions ＋ [Supabase](https://supabase.com/)（認証・API） |
 | Database | Supabase（PostgreSQL、Row Level Security で自分のデータだけを読み書き） |
 | Image Storage | Supabase Storage（御朱印の写真。非公開バケット `goshuin` に本人のフォルダごとに保存） |
-| Map API | [Leaflet](https://leafletjs.com/) ＋ OpenStreetMap（実装予定） |
+| Map API | [Leaflet](https://leafletjs.com/) ＋ [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)（淡色地図） |
 | Infrastructure | Vercel（Next.js）＋ Supabase（予定） |
 
 ## Getting Started
@@ -82,6 +82,25 @@ npx supabase start   # 表示された API_URL と PUBLISHABLE_KEY を .env.loca
 
 メール確認を有効にしている場合は、Supabase の Authentication > URL Configuration で Site URL（例：`http://localhost:3000`）を設定してください。確認メールのリンクは `/auth/confirm` に戻ってきます。
 
+### 寺社データ（寺社マスタ）の取り込み
+
+全国の神社・寺院は最初からデータとして持っています（ユーザーが登録する必要はありません）。マイグレーションを適用したあと、次の手順で作成・取り込みます。
+
+```bash
+node scripts/shrine-data/download.mjs     # 元データをダウンロード（約400MB、.shrine-data/ に保存）
+node scripts/shrine-data/fetch-osm.mjs    # 任意：OpenStreetMap の寺社を取得（位置が正確になる）
+node scripts/shrine-data/build.mjs        # 照合して .shrine-data/shrines.ndjson を作成（数分）
+SUPABASE_URL=https://<project-ref>.supabase.co SUPABASE_SECRET_KEY=<secret key> \
+  node scripts/shrine-data/import.mjs     # Supabase に取り込み（何度実行してもよい）
+```
+
+- Secret key は Supabase ダッシュボードの Project Settings > API Keys にあります。寺社マスタを書き込むためだけに使い、`.env.local` には入れません。ローカルでは `npx supabase status` の SECRET_KEY を使います。
+- データの出典（いずれも出典を表示すれば加工・利用できます。地図と寺社ページに表示しています）
+  - 名称・所在地：[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)の全件データから、名称が神社・寺院らしい宗教法人（約15万件）を抽出
+  - 位置：所在地を[国土交通省 位置参照情報](https://nlftp.mlit.go.jp/isj/)（街区・大字町丁目）と照合して算出。番地まで一致したもの約49%、町丁目・大字まで約49%で、町丁目どまりのものは数百m〜数kmずれることがあります
+  - 位置・Webサイト・Wikipedia など（任意）：[OpenStreetMap](https://www.openstreetmap.org/copyright)（ODbL、© OpenStreetMap contributors）。名称と距離で照合して上書きし、法人番号データにない寺社は追加します
+- 神社庁や各宗派の資料はサイトごとに転載条件が異なるため取り込まず、寺社ページから検索できるようにしています。
+
 ### 起動
 
 ```bash
@@ -97,9 +116,12 @@ Pilgrimage-Passport/
 ├── src/
 │   ├── app/
 │   │   ├── (app)/                # ログインが必要な画面
-│   │   │   ├── shrines/          # 寺社の一覧・登録・詳細・編集、寺社ごとの御朱印追加
+│   │   │   ├── map/              # 地図（寺社のピン表示・フィルター）
+│   │   │   ├── shrines/          # 寺社の検索・詳細（既存情報と自分のメモ）、寺社ごとの御朱印追加
+│   │   │   │                     # データにない寺社は自分で追加・編集もできる
 │   │   │   ├── visits/           # 参拝記録の一覧・編集（参拝日の変更）
 │   │   │   └── goshuin/          # 御朱印の一覧（ギャラリー）・詳細・編集
+│   │   ├── api/shrines/in-bounds # 地図の表示範囲の寺社を返す API
 │   │   ├── login/                # ログイン・新規登録
 │   │   └── auth/confirm/         # 確認メールからの戻り先
 │   ├── components/               # 共通UI
@@ -109,13 +131,15 @@ Pilgrimage-Passport/
 │   └── proxy.ts                  # セッション更新と未ログイン時のリダイレクト
 ├── supabase/
 │   ├── config.jsonc              # ローカル Supabase の設定
-│   └── migrations/               # テーブル定義（寺社・参拝記録・御朱印）と写真用バケット
+│   └── migrations/               # テーブル定義（寺社・参拝記録・御朱印・メモ）と写真用バケット
+├── scripts/shrine-data/          # 寺社マスタの作成・取り込みスクリプト
 └── README.md
 ```
 
 ### データモデル
 
-- **shrines（寺社）**：名称、種別（神社／寺院／その他）、都道府県、住所、緯度・経度、Webサイト、メモ
+- **shrines（寺社）**：全員共通の寺社マスタ（`user_id` が空）と、ユーザーが自分で追加した寺社。名称・ふりがな、種別（神社／寺院／その他）、所在地、緯度・経度と位置の精度、Webサイト、法人番号、OSM の ID など。寺社マスタは全員が読めて、書き換えは取り込みスクリプトだけ
+- **shrine_notes（寺社ごとのメモ）**：ユーザーごと・寺社ごとに1件の自分だけのメモ
 - **visits（参拝記録）**：寺社、参拝日（後から変更可）、メモ。1つの寺社に何度でも記録できます
 - **goshuin（御朱印）**：寺社、参拝記録（任意）、いただいた日、メモ、写真とサムネイルの保存場所
 
