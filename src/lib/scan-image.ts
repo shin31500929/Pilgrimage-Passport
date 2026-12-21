@@ -20,7 +20,12 @@ import {
 /** scan: 切り抜いて紙を白くする / crop: 切り抜くだけ / none: 写真のまま */
 export type ScanMode = "scan" | "crop" | "none";
 /** corners は写真の幅・高さを1とした割合 */
-export type ScanSettings = { mode: ScanMode; corners: Quad };
+export type ScanSettings = {
+  mode: ScanMode;
+  corners: Quad;
+  /** 仕上がりを右に90度回す回数（0〜3） */
+  turns: number;
+};
 export type ScanSource = {
   full: HTMLCanvasElement;
   /** 画面表示と仕上がりの確認に使う縮小版 */
@@ -75,9 +80,31 @@ export async function loadScanSource(file: Blob): Promise<ScanSource> {
   }
 }
 
+export function initialSettings(source: ScanSource): ScanSettings {
+  return { mode: "scan", corners: source.initialCorners, turns: 0 };
+}
+
+function rotate(source: HTMLCanvasElement, turns: number) {
+  if (turns === 0) return source;
+  const canvas = document.createElement("canvas");
+  const sideways = turns % 2 === 1;
+  canvas.width = sideways ? source.height : source.width;
+  canvas.height = sideways ? source.width : source.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("画像を変換できませんでした。");
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((turns * Math.PI) / 2);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return canvas;
+}
+
 /** 設定どおりに仕上げた画像を作る */
-function render(source: HTMLCanvasElement, { mode, corners }: ScanSettings, maxEdge: number) {
-  if (mode === "none") return draw(source, maxEdge);
+function render(
+  source: HTMLCanvasElement,
+  { mode, corners, turns }: ScanSettings,
+  maxEdge: number,
+) {
+  if (mode === "none") return rotate(draw(source, maxEdge), turns);
   const quad = corners.map((p) => ({ x: p.x * source.width, y: p.y * source.height })) as Quad;
   if (!isValidQuad(quad))
     throw new Error("四隅の位置が正しくありません。紙の角に合わせ直してください。");
@@ -93,7 +120,7 @@ function render(source: HTMLCanvasElement, { mode, corners }: ScanSettings, maxE
   const imageData = ctx.createImageData(size.width, size.height);
   imageData.data.set(result.data);
   ctx.putImageData(imageData, 0, 0);
-  return canvas;
+  return rotate(canvas, turns);
 }
 
 /** 画面で確かめるための小さい仕上がり画像 */
@@ -103,7 +130,7 @@ export function renderScanPreview(source: ScanSource, settings: ScanSettings) {
 
 /**
  * 保存する画像をフォームに入れる。
- * 切り抜いたときは仕上がりと元の写真、「写真のまま」なら写真だけを保存する。
+ * 切り抜いたときは仕上がりと元の写真、「写真のまま」なら（向きを直した）写真だけを保存する。
  * originalSaved は、元の写真がすでに保存されていて送らなくてよいとき true。
  */
 export async function appendScan(
@@ -120,7 +147,7 @@ export async function appendScan(
   formData.set("thumbnail", thumbnail.blob, "thumbnail");
   formData.set("image_width", String(image.width));
   formData.set("image_height", String(image.height));
-  if (cropped || !originalSaved) formData.set("image", image.blob, "image");
+  if (cropped || settings.turns !== 0 || !originalSaved) formData.set("image", image.blob, "image");
   if (cropped && !originalSaved) {
     const original = await resize(source.full, ORIGINAL_MAX_EDGE, UPLOAD_TARGET_BYTES);
     formData.set("original", original.blob, "original");

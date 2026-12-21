@@ -5,7 +5,13 @@ import { startTransition, useActionState, useRef, useState } from "react";
 import { Field, FormError, buttonClass, inputClass } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { type FormState, initialFormState } from "@/lib/form-state";
-import { type ScanSettings, type ScanSource, appendScan, loadScanSource } from "@/lib/scan-image";
+import {
+  type ScanSettings,
+  type ScanSource,
+  appendScan,
+  initialSettings,
+  loadScanSource,
+} from "@/lib/scan-image";
 import { ScanEditor } from "./scan-editor";
 
 type Props = {
@@ -52,7 +58,7 @@ export function GoshuinForm({
       // 読み込み中に別の写真が選ばれていたら使わない
       if (latestFile.current !== next) return;
       setSource(loaded);
-      setSettings({ mode: "scan", corners: loaded.initialCorners });
+      setSettings(initialSettings(loaded));
     } catch (err) {
       if (latestFile.current !== next) return;
       setImageError(err instanceof Error ? err.message : "写真を読み込めませんでした。");

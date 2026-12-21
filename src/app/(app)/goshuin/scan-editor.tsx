@@ -135,9 +135,8 @@ export function ScanEditor({
     moveCorner(index, { x: corners[index].x + delta.x, y: corners[index].y + delta.y });
   }
 
-  /** 四隅の対応を1つずらすと、仕上がりが右に90度回る */
-  function rotate() {
-    onChange({ ...settings, corners: [corners[3], corners[0], corners[1], corners[2]] });
+  function turn(by: number) {
+    onChange({ ...settings, turns: (settings.turns + by + 4) % 4 });
   }
 
   const smallButton =
@@ -216,10 +215,7 @@ export function ScanEditor({
               ))}
               {dragging !== null && <Loupe source={source} point={corners[dragging]} />}
             </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              <button type="button" onClick={rotate} className={smallButton}>
-                右に90°回す
-              </button>
+            <div className="flex justify-center">
               <button
                 type="button"
                 onClick={() => onChange({ ...settings, corners: source.initialCorners })}
@@ -246,6 +242,14 @@ export function ScanEditor({
               previewError ? "hidden" : ""
             }`}
           />
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={() => turn(-1)} className={smallButton}>
+              ↺ 左に90°回す
+            </button>
+            <button type="button" onClick={() => turn(1)} className={smallButton}>
+              ↻ 右に90°回す
+            </button>
+          </div>
         </div>
       </div>
     </div>

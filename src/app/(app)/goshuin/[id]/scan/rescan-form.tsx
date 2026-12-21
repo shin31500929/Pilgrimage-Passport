@@ -4,7 +4,13 @@ import Link from "next/link";
 import { startTransition, useActionState, useEffect, useState } from "react";
 import { FormError, buttonClass } from "@/components/ui";
 import { type FormState, initialFormState } from "@/lib/form-state";
-import { type ScanSettings, type ScanSource, appendScan, loadScanSource } from "@/lib/scan-image";
+import {
+  type ScanSettings,
+  type ScanSource,
+  appendScan,
+  initialSettings,
+  loadScanSource,
+} from "@/lib/scan-image";
 import { ScanEditor } from "../../scan-editor";
 
 /** 登録済みの写真を切り抜く、または切り抜きをやり直す */
@@ -39,7 +45,7 @@ export function RescanForm({
         const loaded = await loadScanSource(await response.blob());
         if (cancelled) return;
         setSource(loaded);
-        setSettings({ mode: "scan", corners: loaded.initialCorners });
+        setSettings(initialSettings(loaded));
       } catch (err) {
         console.error(err);
         if (!cancelled)
@@ -69,7 +75,7 @@ export function RescanForm({
   }
 
   // まだ切り抜いていない写真を「写真のまま」にしても何も変わらない
-  const unchanged = settings?.mode === "none" && !cropped;
+  const unchanged = settings?.mode === "none" && settings.turns === 0 && !cropped;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -80,7 +86,7 @@ export function RescanForm({
         !error && <p className="py-16 text-center text-sm text-stone-500">写真を読み込み中…</p>
       )}
       <p className="text-xs text-stone-500">
-        元の写真は残ります。「写真のまま」を選んで保存すると、いつでも元に戻せます。
+        元の写真は残ります。「写真のまま」を選び、向きを変えずに保存すると、いつでも元に戻せます。
       </p>
       <div className="flex justify-end gap-2">
         <Link href={cancelHref} className={buttonClass("secondary")}>

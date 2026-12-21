@@ -62,7 +62,7 @@ export default async function GoshuinPage({ params }: PageProps<"/goshuin/[id]">
           <div className="flex flex-wrap gap-2">
             {goshuin.imageUrl && (
               <ButtonLink href={`/goshuin/${goshuin.id}/scan`} variant="secondary">
-                {goshuin.original_path ? "切り抜きをやり直す" : "写真を切り抜く"}
+                切り抜き・向きを直す
               </ButtonLink>
             )}
             <ButtonLink href={`/goshuin/${goshuin.id}/edit`} variant="secondary">

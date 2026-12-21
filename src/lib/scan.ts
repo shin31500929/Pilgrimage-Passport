@@ -4,7 +4,7 @@
  */
 
 export type Point = { x: number; y: number };
-/** 紙の四隅。仕上がりの左上・右上・右下・左下の順 */
+/** 紙の四隅。左上・右上・右下・左下の順 */
 export type Quad = [Point, Point, Point, Point];
 export type Pixels = { data: Uint8ClampedArray; width: number; height: number };
 

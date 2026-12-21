@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { updateGoshuinImage } from "../../actions";
 import { RescanForm } from "./rescan-form";
 
-export const metadata: Metadata = { title: "写真を切り抜く" };
+export const metadata: Metadata = { title: "切り抜き・向きを直す" };
 
 export default async function ScanGoshuinPage({ params }: PageProps<"/goshuin/[id]/scan">) {
   const { id } = await params;
@@ -23,7 +23,7 @@ export default async function ScanGoshuinPage({ params }: PageProps<"/goshuin/[i
 
   return (
     <>
-      <PageHeader title={`${goshuin.shrine.name} の御朱印の写真を切り抜く`} />
+      <PageHeader title={`${goshuin.shrine.name} の御朱印の切り抜き・向きを直す`} />
       <div className="rounded-lg bg-white p-6 shadow-sm">
         <RescanForm
           action={updateGoshuinImage.bind(null, goshuin.id, goshuin.image_path)}
