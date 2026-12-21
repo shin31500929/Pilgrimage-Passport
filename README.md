@@ -41,34 +41,81 @@ Pilgrimage Passportは、神社や寺院への参拝記録と御朱印を管理�
 
 | Category | Technology |
 |---|---|
-| Frontend | TBD |
-| Backend | TBD |
-| Database | TBD |
-| Map API | TBD |
-| Infrastructure | TBD |
+| Frontend | [Next.js](https://nextjs.org/) 16（App Router / Server Actions）、React 19、TypeScript、Tailwind CSS 4 |
+| Backend | Next.js Server Actions ＋ [Supabase](https://supabase.com/)（認証・API） |
+| Database | Supabase（PostgreSQL、Row Level Security で自分のデータだけを読み書き） |
+| Image Storage | Supabase Storage（御朱印の写真、実装予定） |
+| Map API | [Leaflet](https://leafletjs.com/) ＋ OpenStreetMap（実装予定） |
+| Infrastructure | Vercel（Next.js）＋ Supabase（予定） |
 
 ## Getting Started
 
 ### Prerequisites
 
-- TBD
+- Node.js 20.9 以上
+- Supabase プロジェクト（[supabase.com](https://supabase.com/) で無料作成）、またはローカル開発用に Docker
 
 ### Installation
 
 ```bash
 git clone <repository-url>
 cd Pilgrimage-Passport
+npm install
+cp .env.example .env.local
 ```
 
-依存関係のインストールや環境変数の設定については、使用技術の確定後に追記します。
+`.env.local` に Supabase の URL と Publishable key を設定します（Supabase ダッシュボードの Project Settings > API Keys）。
+
+### データベースの準備
+
+`supabase/migrations/` のSQLをデータベースに適用します。
+
+```bash
+# Supabase のクラウドプロジェクトに適用する場合
+npx supabase login
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push
+
+# ローカル（Docker）で動かす場合
+npx supabase start   # 表示された API_URL と PUBLISHABLE_KEY を .env.local に設定
+```
+
+メール確認を有効にしている場合は、Supabase の Authentication > URL Configuration で Site URL（例：`http://localhost:3000`）を設定してください。確認メールのリンクは `/auth/confirm` に戻ってきます。
+
+### 起動
+
+```bash
+npm run dev
+```
+
+http://localhost:3000 を開き、メールアドレスとパスワードで新規登録してから使います。
 
 ## Project Structure
 
 ```text
 Pilgrimage-Passport/
-├── README.md
-└── ...
+├── src/
+│   ├── app/
+│   │   ├── (app)/                # ログインが必要な画面
+│   │   │   ├── shrines/          # 寺社の一覧・登録・詳細・編集
+│   │   │   └── visits/           # 参拝記録の一覧・編集（参拝日の変更）
+│   │   ├── login/                # ログイン・新規登録
+│   │   └── auth/confirm/         # 確認メールからの戻り先
+│   ├── components/               # 共通UI
+│   ├── lib/
+│   │   ├── supabase/             # Supabase クライアント（サーバー用・proxy 用）
+│   │   └── database.types.ts     # テーブルの型
+│   └── proxy.ts                  # セッション更新と未ログイン時のリダイレクト
+├── supabase/
+│   ├── config.jsonc              # ローカル Supabase の設定
+│   └── migrations/               # テーブル定義（寺社・参拝記録）
+└── README.md
 ```
+
+### データモデル
+
+- **shrines（寺社）**：名称、種別（神社／寺院／その他）、都道府県、住所、緯度・経度、Webサイト、メモ
+- **visits（参拝記録）**：寺社、参拝日（後から変更可）、メモ。1つの寺社に何度でも記録できます
 
 ## Target
 
