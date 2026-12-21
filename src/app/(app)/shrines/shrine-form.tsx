@@ -119,17 +119,6 @@ export function ShrineForm({ action, shrine, cancelHref, submitLabel }: Props) {
         />
       </Field>
 
-      <Field label="メモ" htmlFor="notes">
-        <textarea
-          id="notes"
-          name="notes"
-          rows={4}
-          defaultValue={v("notes")}
-          placeholder="ご祭神・ご本尊、御朱印の受付時間など"
-          className={inputClass}
-        />
-      </Field>
-
       <div className="flex justify-end gap-2">
         <Link href={cancelHref} className={buttonClass("secondary")}>
           キャンセル

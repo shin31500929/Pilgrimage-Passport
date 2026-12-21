@@ -9,13 +9,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <>
       <header className="border-b border-stone-200 bg-white">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/shrines" className="flex items-center gap-2 font-bold text-stone-900">
+          <Link href="/map" className="flex items-center gap-2 font-bold text-stone-900">
             <span aria-hidden className="text-xl text-vermilion">
               ⛩
             </span>
             Pilgrimage Passport
           </Link>
           <nav className="flex items-center gap-4 text-sm">
+            <Link href="/map" className="text-stone-700 hover:text-vermilion">
+              地図
+            </Link>
             <Link href="/shrines" className="text-stone-700 hover:text-vermilion">
               寺社
             </Link>

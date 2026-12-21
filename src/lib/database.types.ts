@@ -3,6 +3,9 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type ShrineKind = "shrine" | "temple" | "other";
+export type ShrineSource = "user" | "dataset";
+/** exact=正確な位置, block=番地（街区）, town=町丁目・大字, city=市区町村 */
+export type LocationPrecision = "exact" | "block" | "town" | "city";
 
 export type Database = {
   public: {
@@ -10,34 +13,77 @@ export type Database = {
       shrines: {
         Row: {
           id: string;
-          user_id: string;
+          /** null なら寺社マスタ（全員共通）。値があればそのユーザーが自分で登録した寺社 */
+          user_id: string | null;
+          source: ShrineSource;
           name: string;
+          name_kana: string | null;
           kind: ShrineKind;
           prefecture: string | null;
+          city: string | null;
           address: string | null;
           latitude: number | null;
           longitude: number | null;
+          location_precision: LocationPrecision | null;
           website: string | null;
-          notes: string | null;
+          denomination: string | null;
+          wikipedia: string | null;
+          wikidata: string | null;
+          corporate_number: string | null;
+          osm_ref: string | null;
           created_at: string;
           updated_at: string;
         };
         Insert: {
           id?: string;
-          user_id?: string;
+          user_id?: string | null;
+          source?: ShrineSource;
           name: string;
+          name_kana?: string | null;
           kind?: ShrineKind;
           prefecture?: string | null;
+          city?: string | null;
           address?: string | null;
           latitude?: number | null;
           longitude?: number | null;
+          location_precision?: LocationPrecision | null;
           website?: string | null;
-          notes?: string | null;
+          denomination?: string | null;
+          wikipedia?: string | null;
+          wikidata?: string | null;
+          corporate_number?: string | null;
+          osm_ref?: string | null;
           created_at?: string;
           updated_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["shrines"]["Insert"]>;
         Relationships: [];
+      };
+      shrine_notes: {
+        Row: {
+          user_id: string;
+          shrine_id: string;
+          notes: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id?: string;
+          shrine_id: string;
+          notes: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["shrine_notes"]["Insert"]>;
+        Relationships: [
+          {
+            foreignKeyName: "shrine_notes_shrine_id_fkey";
+            columns: ["shrine_id"];
+            isOneToOne: false;
+            referencedRelation: "shrines";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       visits: {
         Row: {
@@ -118,7 +164,30 @@ export type Database = {
       };
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: {
+      shrines_in_bounds: {
+        Args: {
+          south: number;
+          west: number;
+          north: number;
+          east: number;
+          kinds?: ShrineKind[] | null;
+          only_mine?: boolean;
+          max_rows?: number;
+        };
+        Returns: {
+          id: string;
+          name: string;
+          kind: ShrineKind;
+          latitude: number;
+          longitude: number;
+          location_precision: LocationPrecision | null;
+          visited: boolean;
+          has_goshuin: boolean;
+          from_osm: boolean;
+        }[];
+      };
+    };
     Enums: {
       shrine_kind: ShrineKind;
     };
@@ -127,5 +196,6 @@ export type Database = {
 };
 
 export type Shrine = Database["public"]["Tables"]["shrines"]["Row"];
+export type ShrineNote = Database["public"]["Tables"]["shrine_notes"]["Row"];
 export type Visit = Database["public"]["Tables"]["visits"]["Row"];
 export type Goshuin = Database["public"]["Tables"]["goshuin"]["Row"];
