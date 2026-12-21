@@ -52,7 +52,12 @@ export default async function GoshuinPage({ params }: PageProps<"/goshuin/[id]">
               <span className="ml-2 text-base font-normal text-stone-500">の御朱印</span>
             </h1>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {goshuin.imageUrl && (
+              <ButtonLink href={`/goshuin/${goshuin.id}/scan`} variant="secondary">
+                写真を切り抜く
+              </ButtonLink>
+            )}
             <ButtonLink href={`/goshuin/${goshuin.id}/edit`} variant="secondary">
               編集
             </ButtonLink>

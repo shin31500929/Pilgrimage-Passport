@@ -1,0 +1,105 @@
+/** ブラウザ内で、御朱印の写真を切り出してスキャン風の画像にする（写真は外部に送らない） */
+import { IMAGE_MAX_EDGE, THUMBNAIL_MAX_EDGE, UPLOAD_TARGET_BYTES } from "@/lib/image-limits";
+import { type ResizedImage, decode, draw, resize } from "@/lib/resize-image";
+import {
+  type Pixels,
+  type Quad,
+  detectPaper,
+  isValidQuad,
+  outputSize,
+  warp,
+  whitenPaper,
+} from "@/lib/scan";
+
+/** scan: 切り抜いて紙を白くする / crop: 切り抜くだけ / none: 写真のまま */
+export type ScanMode = "scan" | "crop" | "none";
+/** corners は写真の幅・高さを1とした割合 */
+export type ScanSettings = { mode: ScanMode; corners: Quad };
+export type ScanSource = {
+  full: HTMLCanvasElement;
+  /** 画面表示と仕上がりの確認に使う縮小版 */
+  small: HTMLCanvasElement;
+  detected: boolean;
+  initialCorners: Quad;
+};
+
+/** 切り出し元として読み込む長辺（iOS の canvas の上限に収め、仕上がりより少し大きくする） */
+const SOURCE_MAX_EDGE = 3200;
+const SMALL_MAX_EDGE = 1000;
+const DETECT_MAX_EDGE = 400;
+
+function pixels(canvas: HTMLCanvasElement): Pixels {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("画像を変換できませんでした。");
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+export async function loadScanSource(file: Blob): Promise<ScanSource> {
+  const bitmap = await decode(file);
+  try {
+    const full = draw(bitmap, SOURCE_MAX_EDGE);
+    const small = draw(full, SMALL_MAX_EDGE);
+    const tiny = draw(small, DETECT_MAX_EDGE);
+    const found = detectPaper(pixels(tiny));
+    const inset = 0.06;
+    return {
+      full,
+      small,
+      detected: found !== null,
+      initialCorners: found
+        ? (found.map((p) => ({
+            x: (p.x + 0.5) / tiny.width,
+            y: (p.y + 0.5) / tiny.height,
+          })) as Quad)
+        : [
+            { x: inset, y: inset },
+            { x: 1 - inset, y: inset },
+            { x: 1 - inset, y: 1 - inset },
+            { x: inset, y: 1 - inset },
+          ],
+    };
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** 設定どおりに仕上げた画像を作る */
+function render(source: HTMLCanvasElement, { mode, corners }: ScanSettings, maxEdge: number) {
+  if (mode === "none") return draw(source, maxEdge);
+  const quad = corners.map((p) => ({ x: p.x * source.width, y: p.y * source.height })) as Quad;
+  if (!isValidQuad(quad))
+    throw new Error("四隅の位置が正しくありません。紙の角に合わせ直してください。");
+  const size = outputSize(quad, maxEdge);
+  const result = warp(pixels(source), quad, size.width, size.height);
+  if (mode === "scan") whitenPaper(result);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("画像を変換できませんでした。");
+  const imageData = ctx.createImageData(size.width, size.height);
+  imageData.data.set(result.data);
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+/** 画面で確かめるための小さい仕上がり画像 */
+export function renderScanPreview(source: ScanSource, settings: ScanSettings) {
+  return render(source.small, settings, 700);
+}
+
+/** 保存用の画像と一覧用のサムネイルをフォームに入れる */
+export async function appendScan(
+  formData: FormData,
+  source: ScanSource,
+  settings: ScanSettings,
+): Promise<void> {
+  const canvas = render(source.full, settings, IMAGE_MAX_EDGE);
+  const image: ResizedImage = await resize(canvas, IMAGE_MAX_EDGE, UPLOAD_TARGET_BYTES);
+  const thumbnail = await resize(canvas, THUMBNAIL_MAX_EDGE, UPLOAD_TARGET_BYTES);
+  formData.set("image", image.blob, "image.jpg");
+  formData.set("thumbnail", thumbnail.blob, "thumbnail.jpg");
+  formData.set("image_width", String(image.width));
+  formData.set("image_height", String(image.height));
+}

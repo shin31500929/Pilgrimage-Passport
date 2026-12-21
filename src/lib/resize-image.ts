@@ -5,7 +5,7 @@
 
 export type ResizedImage = { blob: Blob; width: number; height: number };
 
-async function decode(file: File): Promise<ImageBitmap> {
+export async function decode(file: Blob): Promise<ImageBitmap> {
   try {
     // 向き（EXIF Orientation）を反映して読み込む
     return await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -24,7 +24,7 @@ function toJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   );
 }
 
-function draw(bitmap: ImageBitmap, maxEdge: number) {
+export function draw(bitmap: ImageBitmap | HTMLCanvasElement, maxEdge: number) {
   const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -42,8 +42,8 @@ function draw(bitmap: ImageBitmap, maxEdge: number) {
 }
 
 /** 長辺 maxEdge 以下に縮小し、maxBytes に収まるまで画質を下げて JPEG にする */
-async function resize(
-  bitmap: ImageBitmap,
+export async function resize(
+  bitmap: ImageBitmap | HTMLCanvasElement,
   maxEdge: number,
   maxBytes: number,
 ): Promise<ResizedImage> {
@@ -53,19 +53,4 @@ async function resize(
     if (blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
   }
   throw new Error("写真が大きすぎて保存できませんでした。");
-}
-
-/** 保存用の写真と一覧用のサムネイルを作る */
-export async function prepareImages(
-  file: File,
-  opts: { maxEdge: number; thumbnailEdge: number; maxBytes: number },
-) {
-  const bitmap = await decode(file);
-  try {
-    const image = await resize(bitmap, opts.maxEdge, opts.maxBytes);
-    const thumbnail = await resize(bitmap, opts.thumbnailEdge, opts.maxBytes);
-    return { image, thumbnail };
-  } finally {
-    bitmap.close();
-  }
 }

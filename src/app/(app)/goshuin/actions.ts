@@ -33,9 +33,43 @@ function positiveInt(value: FormDataEntryValue | null): number | null {
   return Number.isInteger(n) && n > 0 && n < 100_000 ? n : null;
 }
 
+type Supabase = Awaited<ReturnType<typeof requireUser>>["supabase"];
+
+/** ブラウザで作った保存用の画像とサムネイルを確かめて取り出す */
+function parseImages(formData: FormData) {
+  const image = imageFile(formData.get("image"));
+  const thumbnail = imageFile(formData.get("thumbnail"));
+  if (!image || !thumbnail) return { error: "写真を選んでください。" };
+  if (!IMAGE_TYPES[image.type] || !IMAGE_TYPES[thumbnail.type])
+    return { error: "JPEG・PNG・WebP の画像を選んでください。" };
+  if (image.size > MAX_IMAGE_BYTES || thumbnail.size > MAX_IMAGE_BYTES)
+    return { error: "写真が大きすぎます。" };
+  return { image, thumbnail };
+}
+
+/** 画像とサムネイルを `<basePath>.jpg` と `<basePath>_thumb.jpg` に保存する。失敗したら null */
+async function uploadImages(supabase: Supabase, basePath: string, image: File, thumbnail: File) {
+  const imagePath = `${basePath}.${IMAGE_TYPES[image.type]}`;
+  const thumbnailPath = `${basePath}_thumb.${IMAGE_TYPES[thumbnail.type]}`;
+  const storage = supabase.storage.from(GOSHUIN_BUCKET);
+  const uploaded = await Promise.all([
+    storage.upload(imagePath, image, { contentType: image.type }),
+    storage.upload(thumbnailPath, thumbnail, { contentType: thumbnail.type }),
+  ]);
+  if (uploaded.some((r) => r.error)) {
+    console.error(
+      "御朱印の写真をアップロードできませんでした",
+      uploaded.map((r) => r.error),
+    );
+    await removeImages(supabase, [imagePath, thumbnailPath]);
+    return null;
+  }
+  return { imagePath, thumbnailPath };
+}
+
 /** 選んだ参拝記録の日付（受けた日が空欄のときに使う） */
 async function visitDate(
-  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  supabase: Supabase,
   shrineId: string,
   visitId: string,
 ) {
@@ -60,36 +94,19 @@ export async function createGoshuin(
   formData: FormData,
 ): Promise<FormState> {
   const { fieldErrors, receivedOn, visitId, notes } = parseDetails(formData);
-  const image = imageFile(formData.get("image"));
-  const thumbnail = imageFile(formData.get("thumbnail"));
-  if (!image || !thumbnail) fieldErrors.image = "写真を選んでください。";
-  else if (!IMAGE_TYPES[image.type] || !IMAGE_TYPES[thumbnail.type])
-    fieldErrors.image = "JPEG・PNG・WebP の画像を選んでください。";
-  else if (image.size > MAX_IMAGE_BYTES || thumbnail.size > MAX_IMAGE_BYTES)
-    fieldErrors.image = "写真が大きすぎます。";
+  const images = parseImages(formData);
+  if (images.error !== undefined) fieldErrors.image = images.error;
   const values = submittedValues(formData);
-  if (Object.keys(fieldErrors).length > 0 || !image || !thumbnail)
+  if (images.error !== undefined || Object.keys(fieldErrors).length > 0)
     return { fieldErrors, values };
 
   const { supabase, user } = await requireUser();
 
   const id = crypto.randomUUID();
-  const imagePath = `${user.id}/${id}.${IMAGE_TYPES[image.type]}`;
-  const thumbnailPath = `${user.id}/${id}_thumb.${IMAGE_TYPES[thumbnail.type]}`;
-
-  const storage = supabase.storage.from(GOSHUIN_BUCKET);
-  const uploaded = await Promise.all([
-    storage.upload(imagePath, image, { contentType: image.type }),
-    storage.upload(thumbnailPath, thumbnail, { contentType: thumbnail.type }),
-  ]);
-  if (uploaded.some((r) => r.error)) {
-    console.error(
-      "御朱印の写真をアップロードできませんでした",
-      uploaded.map((r) => r.error),
-    );
-    await removeImages(supabase, [imagePath, thumbnailPath]);
+  const paths = await uploadImages(supabase, `${user.id}/${id}`, images.image, images.thumbnail);
+  if (!paths)
     return { error: "写真をアップロードできませんでした。もう一度お試しください。", values };
-  }
+  const { imagePath, thumbnailPath } = paths;
 
   const { error } = await supabase.from("goshuin").insert({
     id,
@@ -143,6 +160,62 @@ export async function updateGoshuin(
     return { error: "御朱印を更新できませんでした。もう一度お試しください。", values };
   }
 
+  revalidateGoshuin(current.shrine_id, id);
+  redirect(`/goshuin/${id}`);
+}
+
+/** 登録済みの写真を、切り抜いた画像に置き換える。currentPath は画面を開いたときの写真の保存場所 */
+export async function replaceGoshuinImage(
+  id: string,
+  currentPath: string,
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const images = parseImages(formData);
+  if (images.error !== undefined) return { error: images.error };
+
+  const { supabase, user } = await requireUser();
+  const { data: current } = await supabase
+    .from("goshuin")
+    .select("shrine_id, image_path, thumbnail_path")
+    .eq("id", id)
+    .maybeSingle();
+  if (!current) return { error: "御朱印が見つかりませんでした。" };
+  const changedElsewhere = {
+    error: "写真が別の画面で変更されています。ページを開き直してください。",
+  };
+  if (current.image_path !== currentPath) return changedElsewhere;
+
+  // 途中で失敗しても今の写真が残るよう、別の名前で保存してから切り替える
+  const paths = await uploadImages(
+    supabase,
+    `${user.id}/${id}_${crypto.randomUUID().slice(0, 8)}`,
+    images.image,
+    images.thumbnail,
+  );
+  if (!paths) return { error: "画像をアップロードできませんでした。もう一度お試しください。" };
+
+  const { data: updated, error } = await supabase
+    .from("goshuin")
+    .update({
+      image_path: paths.imagePath,
+      thumbnail_path: paths.thumbnailPath,
+      image_width: positiveInt(formData.get("image_width")),
+      image_height: positiveInt(formData.get("image_height")),
+    })
+    .eq("id", id)
+    .eq("image_path", currentPath)
+    .select("id")
+    .maybeSingle();
+  if (error || !updated) {
+    if (error) console.error("御朱印の写真を置き換えられませんでした", error);
+    await removeImages(supabase, [paths.imagePath, paths.thumbnailPath]);
+    return error
+      ? { error: "写真を置き換えられませんでした。もう一度お試しください。" }
+      : changedElsewhere;
+  }
+
+  await removeImages(supabase, [current.image_path, current.thumbnail_path]);
   revalidateGoshuin(current.shrine_id, id);
   redirect(`/goshuin/${id}`);
 }
