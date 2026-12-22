@@ -13,13 +13,20 @@ async function getGoshuin(id: string) {
   const { data } = await supabase
     .from("goshuin")
     .select(
-      "id, received_on, notes, image_path, image_width, image_height, shrine:shrines!inner(id, name, kind, prefecture), visit:visits(id, visited_on)",
+      "id, received_on, notes, image_path, original_path, image_width, image_height, shrine:shrines!inner(id, name, kind, prefecture), visit:visits(id, visited_on)",
     )
     .eq("id", id)
     .maybeSingle();
   if (!data) return null;
-  const urls = await signedImageUrls(supabase, [data.image_path]);
-  return { ...data, imageUrl: urls.get(data.image_path) };
+  const urls = await signedImageUrls(
+    supabase,
+    [data.image_path, data.original_path].filter((path) => path !== null),
+  );
+  return {
+    ...data,
+    imageUrl: urls.get(data.image_path),
+    originalUrl: data.original_path ? urls.get(data.original_path) : undefined,
+  };
 }
 
 export async function generateMetadata({ params }: PageProps<"/goshuin/[id]">): Promise<Metadata> {
@@ -52,7 +59,12 @@ export default async function GoshuinPage({ params }: PageProps<"/goshuin/[id]">
               <span className="ml-2 text-base font-normal text-stone-500">の御朱印</span>
             </h1>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {goshuin.imageUrl && (
+              <ButtonLink href={`/goshuin/${goshuin.id}/scan`} variant="secondary">
+                切り抜き・向きを直す
+              </ButtonLink>
+            )}
             <ButtonLink href={`/goshuin/${goshuin.id}/edit`} variant="secondary">
               編集
             </ButtonLink>
@@ -64,7 +76,7 @@ export default async function GoshuinPage({ params }: PageProps<"/goshuin/[id]">
         </div>
       </div>
 
-      <div className="flex justify-center rounded-lg bg-white p-4 shadow-sm">
+      <div className="flex flex-col items-center gap-3 rounded-lg bg-white p-4 shadow-sm">
         {goshuin.imageUrl ? (
           <a href={goshuin.imageUrl} target="_blank" rel="noopener noreferrer">
             {/* eslint-disable-next-line @next/next/no-img-element -- Supabase Storage の一時URL */}
@@ -78,6 +90,16 @@ export default async function GoshuinPage({ params }: PageProps<"/goshuin/[id]">
           </a>
         ) : (
           <p className="py-16 text-sm text-stone-500">写真を表示できませんでした。</p>
+        )}
+        {goshuin.originalUrl && (
+          <a
+            href={goshuin.originalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm text-stone-500 underline hover:text-vermilion"
+          >
+            元の写真を見る
+          </a>
         )}
       </div>
 

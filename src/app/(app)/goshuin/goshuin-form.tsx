@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { startTransition, useActionState, useEffect, useState } from "react";
+import { startTransition, useActionState, useRef, useState } from "react";
 import { Field, FormError, buttonClass, inputClass } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { type FormState, initialFormState } from "@/lib/form-state";
 import {
-  IMAGE_MAX_EDGE,
-  THUMBNAIL_MAX_EDGE,
-  UPLOAD_TARGET_BYTES,
-} from "@/lib/image-limits";
-import { prepareImages } from "@/lib/resize-image";
+  type ScanSettings,
+  type ScanSource,
+  appendScan,
+  initialSettings,
+  loadScanSource,
+} from "@/lib/scan-image";
+import { ScanEditor } from "./scan-editor";
 
 type Props = {
   action: (prev: FormState, formData: FormData) => Promise<FormState>;
@@ -35,46 +37,50 @@ export function GoshuinForm({
   cancelHref,
 }: Props) {
   const [state, formAction, isPending] = useActionState(action, initialFormState);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [source, setSource] = useState<ScanSource | null>(null);
+  const [settings, setSettings] = useState<ScanSettings | null>(null);
+  const [loading, setLoading] = useState(false);
+  const latestFile = useRef<File | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const e = state.fieldErrors ?? {};
-  const busy = isPending || preparing;
+  const busy = isPending || preparing || loading;
 
-  // ページを離れるときにプレビュー用URLを解放する
-  useEffect(() => () => {
-    if (preview) URL.revokeObjectURL(preview);
-  }, [preview]);
-
-  function selectFile(next: File | null) {
+  async function selectFile(next: File | null) {
+    latestFile.current = next;
     setImageError(null);
-    setFile(next);
-    setPreview(next ? URL.createObjectURL(next) : null);
+    setSource(null);
+    setSettings(null);
+    setLoading(next !== null);
+    if (!next) return;
+    try {
+      const loaded = await loadScanSource(next);
+      // 読み込み中に別の写真が選ばれていたら使わない
+      if (latestFile.current !== next) return;
+      setSource(loaded);
+      setSettings(initialSettings(loaded));
+    } catch (err) {
+      if (latestFile.current !== next) return;
+      setImageError(err instanceof Error ? err.message : "写真を読み込めませんでした。");
+    }
+    setLoading(false);
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     formData.delete("photo");
+    formData.delete("scan_mode");
 
     if (withImage) {
-      if (!file) {
+      if (!source || !settings) {
         setImageError("写真を選んでください。");
         return;
       }
       setImageError(null);
       setPreparing(true);
       try {
-        const { image, thumbnail } = await prepareImages(file, {
-          maxEdge: IMAGE_MAX_EDGE,
-          thumbnailEdge: THUMBNAIL_MAX_EDGE,
-          maxBytes: UPLOAD_TARGET_BYTES,
-        });
-        formData.set("image", image.blob, "image.jpg");
-        formData.set("thumbnail", thumbnail.blob, "thumbnail.jpg");
-        formData.set("image_width", String(image.width));
-        formData.set("image_height", String(image.height));
+        await appendScan(formData, source, settings);
       } catch (err) {
         setImageError(err instanceof Error ? err.message : "写真を読み込めませんでした。");
         return;
@@ -97,7 +103,7 @@ export function GoshuinForm({
           label="御朱印の写真"
           htmlFor="photo"
           error={imageError ?? e.image}
-          hint="長辺2560pxに縮小して保存します。位置情報などの撮影データは保存されません。"
+          hint="紙の部分を自動で切り抜きます。元の写真も残すので、後からやり直せます。位置情報などの撮影データは保存されません。"
           required
         >
           <input
@@ -108,15 +114,11 @@ export function GoshuinForm({
             onChange={(ev) => selectFile(ev.target.files?.[0] ?? null)}
             className="block w-full text-sm text-stone-700 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-4 file:py-2 file:text-sm file:font-medium file:text-stone-800 hover:file:bg-stone-200"
           />
-          {preview && (
-            // eslint-disable-next-line @next/next/no-img-element -- ローカルのプレビュー
-            <img
-              src={preview}
-              alt="選んだ写真のプレビュー"
-              className="mt-2 max-h-80 rounded-md border border-stone-200 object-contain"
-            />
-          )}
         </Field>
+      )}
+      {loading && <p className="text-sm text-stone-500">写真を読み込み中…</p>}
+      {source && settings && (
+        <ScanEditor source={source} settings={settings} onChange={setSettings} />
       )}
 
       <Field
@@ -170,7 +172,7 @@ export function GoshuinForm({
           キャンセル
         </Link>
         <button type="submit" disabled={busy} className={buttonClass("primary")}>
-          {preparing ? "写真を準備中…" : isPending ? "保存中…" : submitLabel}
+          {preparing ? "画像を作成中…" : isPending ? "保存中…" : submitLabel}
         </button>
       </div>
     </form>

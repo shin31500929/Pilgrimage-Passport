@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ShrineKind } from "@/lib/database.types";
 import { type FormState, submittedValues, textOrNull } from "@/lib/form-state";
-import { removeImages } from "@/lib/goshuin";
+import { goshuinPaths, removeImages } from "@/lib/goshuin";
 import { requireUser } from "@/lib/supabase/server";
 
 const KINDS: ShrineKind[] = ["shrine", "temple", "other"];
@@ -130,14 +130,11 @@ export async function deleteShrine(id: string) {
   // 寺社を消すと御朱印の記録も消えるので、先に写真の保存場所を控えておく
   const { data: goshuin } = await supabase
     .from("goshuin")
-    .select("image_path, thumbnail_path")
+    .select("image_path, thumbnail_path, original_path")
     .eq("shrine_id", id);
   const { error } = await supabase.from("shrines").delete().eq("id", id);
   if (!error)
-    await removeImages(
-      supabase,
-      (goshuin ?? []).flatMap((g) => [g.image_path, g.thumbnail_path]),
-    );
+    await removeImages(supabase, (goshuin ?? []).flatMap(goshuinPaths));
   revalidatePath("/shrines");
   revalidatePath("/visits");
   revalidatePath("/goshuin");
